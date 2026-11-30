@@ -38,7 +38,7 @@ Use only the version combinations listed as supported in the table above. Unsupp
 PCSM checks the FCV of both clusters when each PCSM process starts. To check or change the FCV of a cluster, see [setFeatureCompatibilityVersion :octicons-link-external-16](https://www.mongodb.com/docs/manual/reference/command/setFeatureCompatibilityVersion/){.power-number} in the MongoDB documentation.
 
 - The source FCV must be equal to or lower than the target FCV. If the source FCV is higher, PCSM rejects startup with an error such as `source FCV 8.0 is higher than target FCV 7.0; replication is not supported`.
-- If the source FCV is lower than the target FCV, PCSM starts and logs a warning. You cannot reverse replication from the target to the source unless you raise the source FCV to the target FCV.
+- If the source FCV is lower than the target FCV, the FCV check passes and PCSM logs a warning. Swapping the clusters requires a new synchronization. For that run, the original target's FCV must be no higher than the original source's, and the swapped deployment and binary-version combination must also be supported.
 - PCSM rejects startup while either cluster is upgrading or downgrading its FCV. Complete the FCV change before starting PCSM. If the FCV change failed, resolve the MongoDB error and rerun `setFeatureCompatibilityVersion`.
 - PCSM compares FCV values numerically. For example, FCV 8.10 is higher than FCV 8.2.
 
