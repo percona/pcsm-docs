@@ -40,7 +40,7 @@ You need to create users in both source and target clusters. You will use these 
 The MongoDB users that PCSM uses must be able to read the FCV on both the source and target clusters. The built-in roles in the examples above include the needed access. If you use custom roles, grant the privilege that matches each cluster's topology:
 
 - **Replica sets:** the user needs the `getParameter` action on the cluster. Built-in roles that grant this action include `clusterMonitor`, `backup`, `restore`, `clusterAdmin`, and `root`.
-- **Sharded clusters:** PCSM reads the FCV from `admin.system.version` through `mongos`. The user needs the `find` action on that collection. Built-in roles that grant access include `backup`, `restore`, `userAdminAnyDatabase`, and `root`. The `clusterMonitor` role alone does not grant this access.
+- **Sharded clusters:** PCSM reads the FCV through `mongos`. Custom roles need the `find` action on `admin.system.version` (`db: "admin"`, `collection: "system.version"`). On self-managed clusters, the `backup` role in the source example and the `restore` role in the target example already grant this access. `clusterMonitor` alone does not.
 
 If these privileges are missing, PCSM cannot start and reports an authorization error. For details about MongoDB built-in roles, see the [MongoDB documentation](https://www.mongodb.com/docs/manual/reference/built-in-roles/).
 
