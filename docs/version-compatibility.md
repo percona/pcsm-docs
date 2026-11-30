@@ -35,7 +35,12 @@ Use only the version combinations listed as supported in the table above. Unsupp
 
 !!! admonition "Version added: 1.2.0"
 
-PCSM checks the FCV of both clusters when each PCSM process starts. To check or change the FCV of a cluster, see [setFeatureCompatibilityVersion :octicons-link-external-16](https://www.mongodb.com/docs/manual/reference/command/setFeatureCompatibilityVersion/){.power-number} in the MongoDB documentation.
+PCSM checks the FCV of both clusters when each PCSM process starts. To check FCV on a self-managed deployment:
+
+- **Replica set:** Connect to the primary and run `db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })`.
+- **Sharded cluster:** Connect to `mongos` and run `db.getSiblingDB("admin").getCollection("system.version").findOne({ _id: "featureCompatibilityVersion" })`.
+
+To change the FCV, see [setFeatureCompatibilityVersion :octicons-link-external-16](https://www.mongodb.com/docs/manual/reference/command/setFeatureCompatibilityVersion/){.power-number} in the MongoDB documentation.
 
 - The source FCV must be equal to or lower than the target FCV. If the source FCV is higher, PCSM rejects startup with an error such as `source FCV 8.0 is higher than target FCV 7.0; replication is not supported`.
 - If the source FCV is lower than the target FCV, the FCV check passes and PCSM logs a warning. Swapping the clusters requires a new synchronization. For that run, the original target's FCV must be no higher than the original source's, and the swapped deployment and binary-version combination must also be supported.
