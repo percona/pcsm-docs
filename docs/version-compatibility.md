@@ -33,7 +33,9 @@ Use only the version combinations listed as supported in the table above. Unsupp
 
 ## Feature compatibility version (FCV)
 
-Starting with PCSM 1.2.0, PCSM checks the FCV of both clusters when each PCSM process starts:
+!!! admonition "Version added: 1.2.0"
+
+PCSM checks the FCV of both clusters when each PCSM process starts:
 
 - The source FCV must be equal to or lower than the target FCV. PCSM rejects startup if the source FCV is higher.
 - If the source FCV is lower than the target FCV, PCSM starts and logs a warning. You cannot reverse replication from the target to the source unless you raise the source FCV to the target FCV.
