@@ -33,7 +33,7 @@ You need to create users in both source and target clusters. You will use these 
       });
     ```
 
-## Privileges for FCV validation
+## Privileges for Feature Compatibility Version (FCV) validation
 
 !!! admonition "Version added: 1.2.0"
 
