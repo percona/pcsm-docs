@@ -13,10 +13,9 @@ This page lists known limitations for using {{pcsm.full_name}} (PCSM).
 
 ## Cross-version replication
 
-- **PCSM checks feature compatibility version (FCV) at startup**
+- **- **FCV is checked only at startup**
 
     !!! admonition "Version added: 1.2.0"
-
         Each PCSM process checks the FCV on both clusters when it starts. The target FCV must be equal to or higher than the source FCV. Startup is rejected if the source FCV is higher or if either cluster is changing its FCV. If the source FCV is lower than the target FCV, PCSM starts, but replication cannot be reversed unless you raise the source FCV to match the target.
 
         PCSM does not recheck the FCV of a running process or repeat the check when an HA standby is promoted. If a process restarts while the source FCV is higher than the target FCV, it cannot start until the target FCV catches up. For details, see [FCV compatibility](version-compatibility.md#feature-compatibility-version-fcv).

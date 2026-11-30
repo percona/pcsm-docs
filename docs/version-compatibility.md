@@ -35,11 +35,11 @@ Use only the version combinations listed as supported in the table above. Unsupp
 
 !!! admonition "Version added: 1.2.0"
 
-PCSM checks the FCV of both clusters when each PCSM process starts:
+PCSM checks the FCV of both clusters when each PCSM process starts. To check or change the FCV of a cluster, see [setFeatureCompatibilityVersion :octicons-link-external-16](https://www.mongodb.com/docs/manual/reference/command/setFeatureCompatibilityVersion/){.power-number} in the MongoDB documentation.
 
-- The source FCV must be equal to or lower than the target FCV. PCSM rejects startup if the source FCV is higher.
+- The source FCV must be equal to or lower than the target FCV. If the source FCV is higher, PCSM rejects startup with an error such as `source FCV 8.0 is higher than target FCV 7.0; replication is not supported`.
 - If the source FCV is lower than the target FCV, PCSM starts and logs a warning. You cannot reverse replication from the target to the source unless you raise the source FCV to the target FCV.
-- PCSM rejects startup while either cluster is upgrading or downgrading its FCV. Complete the FCV change before starting PCSM. If the FCV change failed, resolve the MongoDB error and rerun the FCV command.
+- PCSM rejects startup while either cluster is upgrading or downgrading its FCV. Complete the FCV change before starting PCSM. If the FCV change failed, resolve the MongoDB error and rerun `setFeatureCompatibilityVersion`.
 - PCSM compares FCV values numerically. For example, FCV 8.10 is higher than FCV 8.2.
 
 PCSM checks FCV only when a process starts. It does not recheck running processes or repeat the check when an HA standby is promoted. If a PCSM process restarts while the source FCV is higher than the target FCV, it cannot start until the target FCV catches up.
