@@ -9,10 +9,15 @@ Jira Automation dispatches a workflow when a ticket enters an eligible status.
 The validation job checks board membership, Needs Doc, Fix version, and the last status transition.
 The worker uses the exact Fix version name as the documentation branch.
 
-The worker reads Jira descriptions, comments, and remote links only to discover explicitly linked implementation PRs.
-It does not send Jira text or remote-link details to the model.
-The model receives public implementation PR evidence and target-branch documentation only.
+The worker discovers explicitly linked implementation PRs from Jira descriptions, comments, and remote links.
+The model receives the ticket summary, description, and comment bodies with their IDs, alongside implementation PR evidence and target-branch documentation.
+This lets it compare user-facing intent and acceptance criteria with the implementation and cite the ticket.
+Account metadata and remote-link details are excluded from model input.
+Only process tickets approved for the configured model service. The prompt prohibits publishing credentials, customer details, or confidential ticket content.
 Two model passes draft and revise edits to existing Markdown pages.
+The worker runs Vale 3.24.0 with the committed target-branch configuration and styles, without `vale sync`.
+It blocks new errors and reports new warnings and suggestions in the run summary for human review.
+Baseline alerts match only unchanged lines and column spans, accounting for shifted line numbers.
 The worker builds baseline and updated documentation in containers without service credentials or network access.
 A successful run creates a draft PR with a claim-to-source map and a verified Jira backlink.
 The worker never merges PRs or changes Jira status.
@@ -23,7 +28,7 @@ Changes that need additional pages or navigation also require manual review.
 ## Notifications
 
 The worker posts the outcome on the documentation PR through the GitHub comments API.
-The comment contains the Jira link, target release, backlink status, and workflow-run link. A full review-feedback loop is deferred to a follow-up workflow.
+The comment contains the Jira link, target release, backlink status, and workflow-run link. Human review is required; the worker does not process review feedback.
 A failed run posts a blocked outcome if a documentation PR is available.
 
 Progress and failures before PR creation appear in the GitHub Actions run summary.
@@ -152,7 +157,7 @@ An accepted dispatch confirms request acceptance; inspect the GitHub run for the
 4. Run `test-pr` with the verified event.
    Inspect the resulting draft PR, source map, target branch, Jira backlink, and outcome comment.
    The PR title includes `[TEST]` and its description says Do not merge.
-   Verify that the comment links to the workflow run and says automated review feedback is deferred.
+   Verify that the comment links to the workflow run and says human review is required.
 
 5. Replay the same event.
    Confirm that the worker returns the same PR without another model request or comment.
@@ -177,11 +182,15 @@ Checkpoints contain outcome stages, run IDs, and public PR or comment URLs.
 Private ticket descriptions and model evidence stay in the runner's temporary directory.
 Protect the state branch from deletion and restrict edits to automation owners.
 
-An atomic `automation/pcsm-lock-pcsm-<number>` Git ref serializes each ticket across test and production modes.
+The processing job's GitHub Actions concurrency group serializes each ticket across test and production modes, including replay cleanup.
+It does not cancel a running job. Run processing through this workflow; independent worker invocations do not have this protection.
+An atomic `automation/pcsm-lock-pcsm-<number>` Git ref records ownership across interrupted workflow runs.
 The lock points to an event-specific marker commit recorded in the checkpoint before the ref is created.
 Concurrent runs for the same ticket stop for operator review.
 On replay, a completed event removes only the lock whose commit matches its checkpoint.
-A missing or mismatched owner marker requires manual reconciliation.
+A missing lock or a lock held by another event is a harmless no-op for completed replay.
+A missing owner marker leaves the lock untouched for manual reconciliation.
+A retryable event releases its recorded lock before acquiring another; it preserves the old marker if recovery fails.
 Deterministic checkpoint writes reconcile shared-branch conflicts with bounded retries.
 They do not retry PR or comment creation.
 
@@ -192,14 +201,23 @@ Multiple matches or a matching PR closed without merge require manual review.
 
 An interrupted attempt with publication or other external writes in progress keeps its lock.
 If completion was checkpointed before lock cleanup, replay verifies and removes only the matching owned lock.
+Completion is reported only after the checkpoint save succeeds or an uncertain save is verified by read-back.
+If completion cannot be verified, the lock stays and the run reports manual reconciliation, not automatic replay.
 Inspect its workflow run, checkpoint, branch, PRs, Jira links, and event-marked comment before replay.
 A timed-out comment write triggers a read to check whether GitHub accepted the comment.
 An unverified write requires reconciliation; the worker does not blindly create another comment.
 Reconcile the checkpoint before removing a stale lock, and confirm that no run is active.
 
-If no verified PR exists, use the run summary for failure details. Preparation failures before publication are checkpointed as `retryable` and release the ticket lock; after correcting the cause, a later event can resume the same event. Publication or uncertain writes remain blocked for reconciliation.
+The workflow's validation job still requires the latest Jira transition. If Jira has moved on, an old completed event cannot reach replay cleanup. Use manual recovery:
+
+1. Disable the Jira dispatch rule and both processing flags. Wait for all active processing jobs for the ticket to finish, and cancel pending dispatches before editing any lock.
+2. Read the persisted checkpoint on `automation/pcsm-event-state`. Verify its event digest, `completed` status, publication outcome, and recorded `lock` and `lock_sha` against the run and PR. An in-memory completion message is not sufficient.
+3. Read the ticket lock ref. Remove it only if its commit exactly matches that verified completed checkpoint's `lock_sha`. Do not remove another event's lock. Unknown, running, or uncertain checkpoints require reconciliation of their external writes first.
+4. Restore only the previously approved activation settings and dispatch the latest eligible event. Do not rewrite the old event payload to bypass validation.
+
+If no verified PR exists, use the run summary for failure details. Preparation failures before publication are checkpointed as `retryable` and release the ticket lock before outcome notification. After correcting the cause, replay the same captured event while it remains eligible. If interrupted before release, replay recovers that recorded owner first. Publication or uncertain writes remain blocked for reconciliation.
 A failed comment request leaves the verified PR intact and the run blocked for review.
-A full review-feedback loop is not implemented in this workflow; outcome comments state that review is deferred.
+The worker does not process review feedback; outcome comments state that human review is required.
 
 References:
 

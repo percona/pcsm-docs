@@ -5,6 +5,9 @@ replacements in existing Markdown files. Documentation builds run in an isolated
 container without worker credentials or network access.
 """
 import base64
+import copy
+from collections import Counter
+from difflib import SequenceMatcher
 import hashlib
 import json
 import os
@@ -270,6 +273,21 @@ class State:
                     raise
                 self.refresh_after_conflict()
 
+    def confirm_saved(self):
+        """Read back an uncertain final write; never retry publication to reconcile it."""
+        try:
+            f = gh('contents/' + self.path + '?ref=' + quote(STATE_BRANCH, safe=''))
+        except ApiError as exc:
+            if exc.status == 404:
+                return False
+            raise
+        remote = json.loads(base64.b64decode(f['content']))
+        if remote != self.data:
+            return False
+        self.blob_sha = f['sha']
+        self.saved_data = copy.deepcopy(remote)
+        return True
+
 
 def ensure_state_branch():
     try:
@@ -305,7 +323,7 @@ def notify(state, info, pr, outcome):
     body = (marker + '\n### Documentation automation: ' + outcome + '\n\n'
             + f"Jira: {SITE}/browse/{info['issue']['key']}\n\n"
             + f"Target release and branch: `{info['release']}`.\n\n"
-            + 'Draft review: deferred to a follow-up workflow; this automation does not claim review completion.\n\n'
+            + 'Draft review: human review is required; this automation does not process review feedback.\n\n'
             + 'Jira backlink: ' + state.data['stages'].get('backlink', 'not verified') + '.')
     if outcome == 'blocked':
         body += '\n\nExisting work is preserved. Inspect the workflow run before retrying.'
@@ -418,7 +436,12 @@ def collect_sources(info):
         if (pr['head']['sha'], pr['base']['sha'], pr['state'], pr['merged']) != (
                 refreshed['head']['sha'], refreshed['base']['sha'], refreshed['state'], refreshed['merged']):
             raise Blocked('Implementation PR changed during evidence collection; review a fresh run.')
-    return {'issue_key': key, 'implementation_pr_urls': [p['pr']['html_url'] for p in prs],
+    fields = info['issue']['fields']
+    ticket = {'key': key, 'url': SITE + '/browse/' + key,
+              'summary': fields.get('summary', ''), 'description': fields.get('description'),
+              'comments': [{'id': c['id'], 'body': c.get('body')} for c in comments]}
+    return {'issue_key': key, 'jira': ticket,
+            'implementation_pr_urls': [p['pr']['html_url'] for p in prs],
             'implementation_prs': prs, 'release': info['release'], 'docs_base': info['base']}
 
 
@@ -501,7 +524,8 @@ def build_image(checkout, root):
 
 
 def vale_alerts(checkout, paths):
-    result = subprocess.run(['vale', '--output=JSON', '--no-exit', *paths], cwd=checkout,
+    result = subprocess.run(['vale', '--config', str(checkout / '.vale.ini'),
+                             '--no-global', '--output=JSON', '--no-exit', *paths], cwd=checkout,
                             env=clean_env(), capture_output=True, text=True, timeout=600)
     if result.returncode:
         raise Blocked('Vale could not validate changed Markdown; no PR was published.')
@@ -509,7 +533,8 @@ def vale_alerts(checkout, paths):
         parsed = json.loads(result.stdout or '{}')
     except json.JSONDecodeError:
         raise Blocked('Vale returned invalid machine-readable output; no PR was published.') from None
-    return [(path, item.get('Check', ''), item.get('Severity', ''),
+    return [(path, item.get('Line'), tuple(item.get('Span', [])),
+             item.get('Check', ''), item.get('Severity', ''),
              item.get('Message', ''), item.get('Match', ''))
             for path, items in parsed.items() for item in items]
 
@@ -518,21 +543,37 @@ def validate_changed_markdown(checkout, changes):
     paths = sorted(path for path in changes if path.endswith('.md'))
     if not paths:
         raise Blocked('Draft contains no Markdown files for Vale validation.')
-    command(['vale', 'sync', '--config', str(checkout / '.vale.ini')], cwd=checkout)
+    # Use exactly the committed styles supplied to both model passes. Do not sync
+    # Packages here: that can silently replace them with a newer upstream release.
+    original = {path: (checkout / path).read_text() for path in paths}
     baseline = vale_alerts(checkout, paths)
     for path, content in changes.items():
         (checkout / path).write_text(content)
     updated = vale_alerts(checkout, paths)
-    from collections import Counter
-    additions = list((Counter(updated) - Counter(baseline)).elements())
+    # Carry forward alerts only on unchanged lines, including their column span.
+    # New occurrences elsewhere cannot cancel removed occurrences in the file.
+    line_maps = {}
+    for path in paths:
+        mapping = {}
+        for block in SequenceMatcher(None, original[path].splitlines(),
+                                     changes[path].splitlines(), autojunk=False).get_matching_blocks():
+            mapping.update({block.a + i + 1: block.b + i + 1 for i in range(block.size)})
+        line_maps[path] = mapping
+    retained = [(path, line_maps.get(path, {}).get(line), *rest)
+                for path, line, *rest in baseline
+                if line in line_maps.get(path, {})]
+    additions = list((Counter(updated) - Counter(retained)).elements())
+    errors = [alert for alert in additions if alert[4] == 'error']
     summary = ['### Vale validation', '',
                f'- Existing baseline alerts in changed Markdown: {len(baseline)}',
-               f'- New alerts: {len(additions)}']
-    for path, check, severity, message, match in additions:
-        summary.append(f'- New {severity} alert in {path} ({check}): {message} [{match}]')
+               f'- New alerts: {len(additions)}; blocking errors: {len(errors)}',
+               '- Policy: block new errors; report warnings and suggestions for human review.']
+    for path, line, span, check, severity, message, match in additions:
+        # Do not echo matched draft text, which could include private Jira evidence.
+        summary.append(f'- New {severity} alert in {path}:{line}, columns {span} ({check}).')
     job_summary('\n'.join(summary))
-    if additions:
-        raise Blocked('Vale found new editorial alerts in changed Markdown; review the workflow summary.')
+    if errors:
+        raise Blocked('Vale found new error-level alerts in changed Markdown; review the workflow summary.')
 
 
 def build_docs(checkout, site_dir, image):
@@ -567,7 +608,7 @@ def draft_and_build(info, evidence, root):
             if p.is_file() and not p.is_symlink():
                 context[str(p.relative_to(checkout))] = p.read_text()
     evidence['documentation'] = context
-    sources = set()
+    sources = {evidence['jira']['url']}
     for pr in evidence['implementation_prs']:
         sources.add(pr['pr']['html_url'])
     evidence['allowed_claim_sources'] = sorted(sources)
@@ -653,19 +694,27 @@ def current_lock_sha(lock):
         raise
 
 
-def release_lock(lock, expected_sha):
+def release_lock(lock, expected_sha, missing_owner_ok=False):
     if not expected_sha:
         raise Blocked('Ticket lock has no ownership marker; manual reconciliation required.')
     actual = current_lock_sha(lock)
     if actual is None:
         return
     if actual != expected_sha:
+        if missing_owner_ok:
+            return
         raise Blocked('Ticket lock belongs to another attempt; it was left untouched.')
     gh('git/refs/heads/' + lock, 'DELETE')
 
 
 def acquire_ticket_lock(info, state, lock):
     current_status = state.data['status']
+    if current_status == 'retryable' and state.data.get('lock_sha'):
+        if state.data.get('lock') != lock:
+            raise Blocked('Retryable lock checkpoint is inconsistent; manual reconciliation required.')
+        # Keep the recorded owner until its old lock is absent or released. This
+        # also recovers an interruption after saving retryable or during notify.
+        release_lock(lock, state.data['lock_sha'])
     if current_status == 'locking':
         if state.data.get('lock') != lock or not state.data.get('lock_sha'):
             raise Blocked('Lock checkpoint is incomplete; manual reconciliation required.')
@@ -731,9 +780,12 @@ def process(event, test=False):
     if state.data['status'] == 'completed':
         expected_sha = state.data.get('lock_sha')
         if expected_sha:
-            release_lock(state.data.get('lock', lock), expected_sha)
-        elif current_lock_sha(lock) is not None:
-            raise Blocked('Completed event has a legacy lock without an ownership marker; manual reconciliation required.')
+            if state.data.get('lock', lock) != lock:
+                raise Blocked('Completed lock checkpoint is inconsistent; manual reconciliation required.')
+            release_lock(lock, expected_sha, missing_owner_ok=True)
+        else:
+            job_summary('Completed event has no lock ownership marker; no lock was changed. '
+                        'Any stale lock requires manual reconciliation.')
         return state.data
     if state.data['status'] not in {'new', 'retryable', 'locking'}:
         raise Blocked('Previous attempt requires manual reconciliation. No automatic replay of uncertain writes.')
@@ -745,6 +797,7 @@ def process(event, test=False):
     state.data.pop('last_error', None)
     pr = None
     phase = 'initial checkpoint'
+    completion_persisted = False
     try:
         state.save()
         job_summary('Documentation processing started. Outcomes appear here and on the verified documentation PR.')
@@ -767,19 +820,31 @@ def process(event, test=False):
             raise Blocked('Eligibility or base changed before PR follow-ups; review a fresh run.')
         state.data['pr_url'] = pr['html_url']
         state.save()
-        phase = 'Jira backlink and review request'
+        phase = 'Jira backlink'
         followups(info, pr, state, test)
         phase = 'PR outcome comment'
-        notify(state, info, pr, 'completed')
-        phase = 'final checkpoint and lock release'
+        notify(state, info, pr, 'draft ready for human review')
+        phase = 'final checkpoint'
         state.data['status'] = 'completed'
-        state.save()
+        try:
+            state.save()
+        except Exception:
+            if not state.confirm_saved():
+                raise
+        completion_persisted = True
+        phase = 'lock release'
         release_lock(lock, lock_sha)
         job_summary('Documentation processing completed: ' + pr['html_url'])
         return state.data
     except Exception as exc:
-        if state.data.get('status') == 'completed':
-            job_summary('Event completed; lock cleanup will be verified on replay.')
+        if completion_persisted:
+            job_summary('Completion checkpoint verified; lock cleanup can be retried while the event is eligible. '
+                        'If Jira has moved on, use the documented manual recovery procedure.')
+            raise
+        if phase == 'final checkpoint':
+            job_summary('Completion checkpoint could not be verified; lock retained. '
+                        'Inspect the persisted checkpoint and publication before manual recovery; '
+                        'automatic replay is not promised.')
             raise
         retryable = phase in {'PR lookup', 'implementation research', 'draft and documentation build'} or (
             phase == 'PR publication' and state.data.get('stages', {}).get('publication') != 'starting')
@@ -789,14 +854,15 @@ def process(event, test=False):
                     (str(exc) if isinstance(exc, Blocked) else 'Unexpected worker failure; manual review required.'))
         try:
             state.save()
+            if retryable:
+                release_lock(lock, lock_sha)
+                job_summary('This preparation failure is retryable. Replay the same captured event after '
+                            'correcting the issue, while it remains eligible.')
             if pr:
                 state.data['pr_url'] = pr['html_url']
                 notify(state, info, pr, 'blocked')
             elif not retryable:
                 job_summary('No verified documentation PR is available for an outcome comment.')
-            if retryable:
-                release_lock(lock, lock_sha)
-                job_summary('This preparation failure is retryable. A later eligible event can resume the same event after the issue is corrected.')
         except Exception:
             job_summary('Checkpoint, lock release, or PR notification could not be verified. Inspect the run and PR before retrying.')
         # Retain locks whenever a publication or other external write may have started.

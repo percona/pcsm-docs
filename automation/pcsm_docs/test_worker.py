@@ -381,7 +381,7 @@ class Notifications(unittest.TestCase):
         self.assertEqual(url, self.comments[0]['html_url'])
         self.assertIn('3.7.9', self.comments[0]['body'])
         self.assertIn('actions/runs/1234', self.comments[0]['body'])
-        self.assertIn('Draft review: deferred', self.comments[0]['body'])
+        self.assertIn('Draft review: human review is required', self.comments[0]['body'])
         self.assertIn('Jira backlink: verified', self.comments[0]['body'])
         self.notification()
         self.assertEqual(len(self.writes), 1)
@@ -547,7 +547,7 @@ class EvidenceAndMatching(unittest.TestCase):
 
     def source_fixture(self, file, changed=False):
         url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
-        info = {'issue': {'key': 'PCSM-436', 'description': url}, 'release': '3.7.9', 'base': '3.7.9'}
+        info = {'issue': {'key': 'PCSM-436', 'fields': {'description': url}}, 'release': '3.7.9', 'base': '3.7.9'}
         pr = {'head': {'sha': 'head'}, 'base': {'sha': 'base'}, 'state': 'closed', 'merged': True,
               'changed_files': 1, 'html_url': url}
         refreshed = copy.deepcopy(pr)
@@ -593,7 +593,8 @@ class EvidenceAndMatching(unittest.TestCase):
     def test_both_model_passes_receive_canonical_sources(self):
         info = {'issue': {'key': 'PCSM-436'}, 'release': '3.7.9', 'sha': 'base'}
         source = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
-        evidence = {'implementation_prs': [{'pr': {'html_url': source}}]}
+        evidence = {'jira': {'url': w.SITE + '/browse/PCSM-436', 'description': 'User intent'},
+                    'implementation_prs': [{'pr': {'html_url': source}}]}
         proposal = {'blocker': '', 'summary': 'Change', 'edits': [
             {'path': 'docs/start.md', 'old': 'Old text.', 'new': 'New text.'}],
             'claims': [{'claim': 'Behavior', 'source': source, 'locator': 'Test function'}]}
@@ -605,7 +606,7 @@ class EvidenceAndMatching(unittest.TestCase):
                     patch.object(w, 'validate_changed_markdown'), \
                     patch.object(w, 'model_response', return_value=proposal) as model:
                 w.draft_and_build(info, evidence, root)
-            expected = [source]
+            expected = sorted([source, w.SITE + '/browse/PCSM-436'])
             self.assertEqual(model.call_args_list[0].args[0]['allowed_claim_sources'], expected)
             self.assertEqual(model.call_args_list[1].args[0]['sources']['allowed_claim_sources'], expected)
 
