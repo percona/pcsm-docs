@@ -9,6 +9,7 @@ import copy
 from collections import Counter
 from difflib import SequenceMatcher
 import hashlib
+from html import escape
 import json
 import os
 import re
@@ -499,10 +500,42 @@ def clean_env():
     return {k: os.environ[k] for k in ('PATH', 'LANG', 'TMPDIR', 'SYSTEMROOT', 'HOME', 'XDG_CACHE_HOME') if k in os.environ}
 
 
-def command(args, cwd=None):
-    result = subprocess.run(args, cwd=cwd, env=clean_env(), capture_output=True, timeout=600)
+def diagnostic_text(output):
+    """Sanitize before truncating so a boundary cannot expose part of a secret."""
+    text = output.decode('utf-8', errors='replace') if isinstance(output, bytes) else (output or '')
+    text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text)
+    for name, value in sorted(os.environ.items(), key=lambda item: len(item[1]), reverse=True):
+        if value and (re.search(r'TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY', name) or name == 'JIRA_EMAIL'):
+            text = text.replace(value, '[REDACTED]')
+    text = re.sub(r'(https?://)[^\s/<>]+@', r'\1[REDACTED]@', text)
+    text = re.sub(r'(https?://[^\s?<>]+)\?[^\s<>]+', r'\1?[REDACTED]', text)
+    text = re.sub(r'(?im)(authorization\s*[:=]\s*)[^\r\n]+', r'\1[REDACTED]', text)
+    text = ''.join(c for c in text if c in '\n\t' or c.isprintable())
+    return ('[Earlier output truncated]\n' + text[-4000:]) if len(text) > 4000 else text
+
+
+def command_failure(label, reason, stdout=None, stderr=None):
+    details = '\n'.join(f'{stream}:\n{diagnostic_text(output)}'
+                        for stream, output in (('stdout', stdout), ('stderr', stderr)) if output)
+    details = details or 'No output captured.'
+    heading = f'{label} failed ({reason}).'
+    # Neutralize workflow-command delimiters in logs and escape summary HTML.
+    print(heading, flush=True)
+    for line in details.splitlines():
+        print('  | ' + line.replace('::', ': :'), flush=True)
+    job_summary('### Documentation command failed\n\n' + heading + '\n\n<pre>' + escape(details) + '</pre>')
+    raise Blocked(heading + ' Inspect the workflow log or summary; no PR was published.') from None
+
+
+def command(args, cwd=None, *, label):
+    try:
+        result = subprocess.run(args, cwd=cwd, env=clean_env(), capture_output=True, timeout=600)
+    except subprocess.TimeoutExpired as exc:
+        command_failure(label, 'timed out after 600 seconds', exc.stdout, exc.stderr)
+    except OSError as exc:
+        command_failure(label, f'could not start, OS error {exc.errno}')
     if result.returncode:
-        raise Blocked('Documentation checkout/build failed; no PR was published.')
+        command_failure(label, f'exit {result.returncode}', result.stdout, result.stderr)
 
 
 def build_image(checkout, root):
@@ -519,7 +552,7 @@ def build_image(checkout, root):
         'WORKDIR /workspace\n'
     )
     image = 'pcsm-docs-build:' + digest(str(root))[:12]
-    command(['docker', 'build', '--quiet', '--tag', image, str(context)])
+    command(['docker', 'build', '--quiet', '--tag', image, str(context)], label='Docker image build')
     return image
 
 
@@ -587,13 +620,14 @@ def build_docs(checkout, site_dir, image):
         '--mount', f'type=bind,source={checkout},target=/workspace,readonly',
         '--mount', f'type=bind,source={site_dir},target=/site',
         image, '/opt/venv/bin/mkdocs', 'build', '--strict', '--site-dir', '/site',
-    ])
+    ], label='MkDocs strict build (Docker)')
 
 
 def draft_and_build(info, evidence, root):
     checkout = root / 'docs'
-    command(['git', 'clone', '--quiet', '--no-checkout', 'https://github.com/' + REPO + '.git', str(checkout)])
-    command(['git', 'checkout', '--detach', info['sha']], cwd=checkout)
+    command(['git', 'clone', '--quiet', '--no-checkout', 'https://github.com/' + REPO + '.git', str(checkout)],
+            label='Git clone')
+    command(['git', 'checkout', '--detach', info['sha']], cwd=checkout, label='Git checkout')
     files = {str(p.relative_to(checkout)): p.read_text() for p in (checkout / 'docs').rglob('*.md') if not p.is_symlink()}
     context = dict(files)
     for name in ('variables.yml', 'mkdocs.yml', 'mkdocs-base.yml', 'AGENTS.md', '.vale.ini', 'CONTRIBUTING.md'):

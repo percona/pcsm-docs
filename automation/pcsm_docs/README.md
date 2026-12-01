@@ -32,6 +32,8 @@ The comment contains the Jira link, target release, backlink status, and workflo
 A failed run posts a blocked outcome if a documentation PR is available.
 
 Progress and failures before PR creation appear in the GitHub Actions run summary.
+Failed Git, Docker image-build, and MkDocs commands report the tool, exit status or timeout, and sanitized output in the workflow log and summary.
+Each output stream includes at most its final 4,000 characters after sanitization. Diagnostics redact configured credentials, URL credentials and query strings, and authorization headers.
 The worker does not create a placeholder PR just to post a notification.
 
 Each event has a stable comment marker. The worker matches markers only on comments authored by the configured GitHub App bot.
