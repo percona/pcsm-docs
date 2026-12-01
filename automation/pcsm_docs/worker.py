@@ -68,10 +68,10 @@ def api(url, token, method='GET', body=None, basic=False):
 
 
 def gh_actor():
-    actor = api('https://api.github.com/user', required('GH_TOKEN')).get('login', '')
-    if not actor.endswith('[bot]'):
-        raise Blocked('GitHub token is not authenticated as an app bot.')
-    return actor
+    slug = required('PCSM_GITHUB_APP_SLUG')
+    if not re.fullmatch(r'[a-z0-9-]+', slug):
+        raise Blocked('GitHub App slug is missing or invalid.')
+    return slug + '[bot]'
 
 
 def gh(path, method='GET', body=None, source=False):
