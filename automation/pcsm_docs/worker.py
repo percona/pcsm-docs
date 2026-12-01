@@ -530,7 +530,7 @@ def draft_and_build(info, evidence, root):
     return reviewed, changes
 
 
-def publish(info, proposal, changes, test, state, event):
+def publish(info, proposal, changes, test, state, event, source_prs):
     # Recheck current eligibility immediately before external publication.
     current = verify(event)
     if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):
@@ -538,6 +538,12 @@ def publish(info, proposal, changes, test, state, event):
     prior = existing_pr(info, test)
     if prior:
         return prior
+    for source in source_prs:
+        snapshot = source['pr']
+        refreshed = gh('pulls/' + str(snapshot['number']), source=True)
+        if (snapshot['head']['sha'], snapshot['base']['sha'], snapshot['state'], snapshot['merged']) != (
+                refreshed['head']['sha'], refreshed['base']['sha'], refreshed['state'], refreshed['merged']):
+            raise Blocked('Implementation PR changed during drafting; review a fresh run.')
     head = 'automation/' + ('test-' if test else '') + info['issue']['key'].lower() + '-' + digest(info['release'])[:10]
     state.data['head'] = head
     state.data['stages']['publication'] = 'starting'
@@ -637,7 +643,7 @@ def process(event, test=False):
                 phase = 'draft and documentation build'
                 proposal, changes = draft_and_build(info, evidence, Path(directory))
                 phase = 'PR publication'
-                pr = publish(info, proposal, changes, test, state, event)
+                pr = publish(info, proposal, changes, test, state, event, evidence['implementation_prs'])
         phase = 'eligibility recheck'
         current = verify(event)
         if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):

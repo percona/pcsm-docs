@@ -75,7 +75,7 @@ class Guards(unittest.TestCase):
         with patch.object(w, 'verify', return_value={**info, 'release': '1.3.0', 'base': '1.3.0'}), \
                 patch.object(w, 'gh') as github:
             with self.assertRaises(w.Blocked):
-                w.publish(info, {}, {}, True, None, event())
+                w.publish(info, {}, {}, True, None, event(), [])
             github.assert_not_called()
 
     def test_wrong_board_needs_doc_and_stale_history(self):
@@ -176,8 +176,29 @@ class Guards(unittest.TestCase):
         info = {'release': '1.2.0', 'base': '1.2.0', 'sha': 'old'}
         with patch.object(w, 'verify', return_value={**info, 'sha': 'new'}), patch.object(w, 'gh') as github:
             with self.assertRaises(w.Blocked):
-                w.publish(info, {}, {}, True, None, event())
+                w.publish(info, {}, {}, True, None, event(), [])
             github.assert_not_called()
+
+    def test_publication_rechecks_source_prs_before_writes(self):
+        info = {'release': '1.2.0', 'base': '1.2.0', 'sha': 'same'}
+        snapshot = {'pr': {'number': 302, 'head': {'sha': 'head'}, 'base': {'sha': 'base'},
+                           'state': 'closed', 'merged': True}}
+        changes = [
+            ('head', {'sha': 'new-head'}),
+            ('base', {'sha': 'new-base'}),
+            ('state', 'open'),
+            ('merged', False),
+        ]
+        for field, value in changes:
+            with self.subTest(field=field):
+                refreshed = copy.deepcopy(snapshot['pr'])
+                refreshed[field] = value
+                with patch.object(w, 'verify', return_value=info), \
+                        patch.object(w, 'existing_pr', return_value=None), \
+                        patch.object(w, 'gh', return_value=refreshed) as github:
+                    with self.assertRaisesRegex(w.Blocked, 'Implementation PR changed during drafting'):
+                        w.publish(info, {}, {}, True, None, event(), [snapshot])
+                    github.assert_called_once_with('pulls/302', source=True)
 
     def test_same_id_different_payload_rejected(self):
         prior = {'digest': w.digest(event()), 'status': 'completed', 'stages': {}}
@@ -419,7 +440,7 @@ class Notifications(unittest.TestCase):
                         patch.object(w, 'gh', side_effect=self.github), \
                         patch.object(w, 'gh_pages', side_effect=lambda path: self.comments), \
                         patch.object(w, 'existing_pr', return_value=self.pr if reuse else None), \
-                        patch.object(w, 'collect_sources', return_value={}), \
+                        patch.object(w, 'collect_sources', return_value={'implementation_prs': []}), \
                         patch.object(w, 'draft_and_build', return_value=({}, {})) as draft, \
                         patch.object(w, 'publish', return_value=self.pr), \
                         patch.object(w, 'followups') as followups:
