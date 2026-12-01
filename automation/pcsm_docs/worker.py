@@ -23,6 +23,7 @@ REPO = 'percona/pcsm-docs'
 SOURCE_REPO = 'percona/percona-clustersync-mongodb'
 STATE_BRANCH = 'automation/pcsm-event-state'
 STATE_SAVE_ATTEMPTS = 3
+AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
 TARGETS = {'10045': 'In QA', '10043': 'In Doc'}
 
 
@@ -202,9 +203,15 @@ def existing_pr(info, test=False):
                 matches.append(pr)
     if len(matches) > 1:
         raise Blocked('Multiple documentation PRs match this ticket and release; manual review required.')
-    if matches and matches[0]['state'] == 'closed' and not matches[0].get('merged_at'):
-        raise Blocked('Matching documentation PR is closed without merge; manual review required.')
-    return matches[0] if matches else None
+    if matches:
+        candidate = matches[0]
+        if (candidate.get('user', {}).get('login') != gh_actor()
+                or AUTOMATION_PR_MARKER not in (candidate.get('body') or '')):
+            raise Blocked('Matching PR is not verified as automation-owned; manual review required.')
+        if candidate['state'] == 'closed' and not candidate.get('merged_at'):
+            raise Blocked('Matching documentation PR is closed without merge; manual review required.')
+        return candidate
+    return None
 
 
 class State:
@@ -411,7 +418,7 @@ def collect_sources(info):
         if (pr['head']['sha'], pr['base']['sha'], pr['state'], pr['merged']) != (
                 refreshed['head']['sha'], refreshed['base']['sha'], refreshed['state'], refreshed['merged']):
             raise Blocked('Implementation PR changed during evidence collection; review a fresh run.')
-    return {'ticket': info['issue'], 'comments': comments, 'remote_links': links,
+    return {'issue_key': key, 'implementation_pr_urls': [p['pr']['html_url'] for p in prs],
             'implementation_prs': prs, 'release': info['release'], 'docs_base': info['base']}
 
 
@@ -560,7 +567,7 @@ def draft_and_build(info, evidence, root):
             if p.is_file() and not p.is_symlink():
                 context[str(p.relative_to(checkout))] = p.read_text()
     evidence['documentation'] = context
-    sources = {SITE + '/browse/' + info['issue']['key']}
+    sources = set()
     for pr in evidence['implementation_prs']:
         sources.add(pr['pr']['html_url'])
     evidence['allowed_claim_sources'] = sorted(sources)
@@ -577,7 +584,7 @@ def draft_and_build(info, evidence, root):
     return reviewed, changes
 
 
-def publish(info, proposal, changes, test, state, event, source_prs):
+def publish(info, proposal, changes, test, state, event, source_prs=()):
     # Recheck current eligibility immediately before external publication.
     current = verify(event)
     if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):
@@ -604,7 +611,9 @@ def publish(info, proposal, changes, test, state, event, source_prs):
     gh('git/refs', 'POST', {'ref': 'refs/heads/' + head, 'sha': new_commit['sha']})
     claims = '\n'.join('| ' + ' | '.join(str(c[k]).replace('|', '\\|').replace('\n', ' ') for k in ['claim', 'source', 'locator']) + ' |'
                        for c in proposal['claims'])
-    marker = '<!-- pcsm-automation-test -->\n**Controlled IT test. Do not merge.**\n\n' if test else ''
+    marker = AUTOMATION_PR_MARKER + '\n'
+    if test:
+        marker += '<!-- pcsm-automation-test -->\n**Controlled IT test. Do not merge.**\n\n'
     body = (marker + proposal['summary'] + '\n\nJira: ' + SITE + '/browse/' + info['issue']['key']
             + '\n\n### Claim-to-source map\n\n| Claim | Source | Locator |\n| --- | --- | --- |\n' + claims)
     pr = gh('pulls', 'POST', {'head': head, 'base': info['base'], 'draft': True,
@@ -635,6 +644,76 @@ def followups(info, pr, state, test):
     state.save()
 
 
+def current_lock_sha(lock):
+    try:
+        return gh('git/ref/heads/' + lock)['object']['sha']
+    except ApiError as exc:
+        if exc.status == 404:
+            return None
+        raise
+
+
+def release_lock(lock, expected_sha):
+    if not expected_sha:
+        raise Blocked('Ticket lock has no ownership marker; manual reconciliation required.')
+    actual = current_lock_sha(lock)
+    if actual is None:
+        return
+    if actual != expected_sha:
+        raise Blocked('Ticket lock belongs to another attempt; it was left untouched.')
+    gh('git/refs/heads/' + lock, 'DELETE')
+
+
+def acquire_ticket_lock(info, state, lock):
+    current_status = state.data['status']
+    if current_status == 'locking':
+        if state.data.get('lock') != lock or not state.data.get('lock_sha'):
+            raise Blocked('Lock checkpoint is incomplete; manual reconciliation required.')
+        actual = current_lock_sha(lock)
+        if actual == state.data['lock_sha']:
+            return state.data['lock_sha']
+        if actual is not None:
+            raise Blocked('Ticket is locked by another attempt; replay only after reconciliation.')
+        state.data['status'] = 'new'
+        state.data.pop('lock', None)
+        state.data.pop('lock_sha', None)
+        state.save()
+        current_status = 'new'
+
+    if current_status not in {'new', 'retryable'}:
+        raise Blocked('Previous attempt requires manual reconciliation. No automatic replay of uncertain writes.')
+    base_commit = gh('git/commits/' + info['sha'])
+    marker = gh('git/commits', 'POST', {
+        'message': 'PCSM documentation lock ' + state.key,
+        'tree': base_commit['tree']['sha'], 'parents': [info['sha']]})
+    marker_sha = marker['sha']
+    state.data.update(status='locking', lock=lock, lock_sha=marker_sha)
+    state.save()
+    actual = current_lock_sha(lock)
+    if actual is None:
+        try:
+            gh('git/refs', 'POST', {'ref': 'refs/heads/' + lock, 'sha': marker_sha})
+        except ApiError as exc:
+            actual = current_lock_sha(lock)
+            if actual != marker_sha:
+                if exc.status == 422:
+                    state.data['status'] = current_status
+                    state.data.pop('lock', None)
+                    state.data.pop('lock_sha', None)
+                    state.save()
+                    raise Blocked('Ticket is locked by another or interrupted run; replay only after reconciliation.') from None
+                raise
+    elif actual != marker_sha:
+        state.data['status'] = current_status
+        state.data.pop('lock', None)
+        state.data.pop('lock_sha', None)
+        state.save()
+        raise Blocked('Ticket is locked by another or interrupted run; replay only after reconciliation.')
+    if current_lock_sha(lock) != marker_sha:
+        raise Blocked('Ticket lock creation could not be verified; inspect the checkpoint before retrying.')
+    return marker_sha
+
+
 def process(event, test=False):
     activation = 'PCSM_DOCS_TEST_ENABLED' if test else 'PCSM_DOCS_ENABLED'
     if required(activation) != 'true':
@@ -648,26 +727,21 @@ def process(event, test=False):
         required(name)
     ensure_state_branch()
     state = State(event, test)
+    lock = 'automation/pcsm-lock-' + event['issue_key'].lower()
     if state.data['status'] == 'completed':
+        expected_sha = state.data.get('lock_sha')
+        if expected_sha:
+            release_lock(state.data.get('lock', lock), expected_sha)
+        elif current_lock_sha(lock) is not None:
+            raise Blocked('Completed event has a legacy lock without an ownership marker; manual reconciliation required.')
         return state.data
-    if state.data['status'] not in {'new', 'retryable'}:
+    if state.data['status'] not in {'new', 'retryable', 'locking'}:
         raise Blocked('Previous attempt requires manual reconciliation. No automatic replay of uncertain writes.')
     info = verify(event)
-    lock = 'automation/pcsm-lock-' + event['issue_key'].lower()
-    try:
-        gh('git/refs', 'POST', {'ref': 'refs/heads/' + lock, 'sha': info['sha']})
-    except ApiError as exc:
-        if exc.status == 422:
-            raise Blocked('Ticket is locked by another or interrupted run. Replay only after reconciliation.') from None
-        raise
-    # Re-read under the lock, in case another run completed between our read and acquisition.
-    state = State(event, test)
-    if state.data['status'] == 'completed':
-        gh('git/refs/heads/' + lock, 'DELETE')
-        return state.data
-    if state.data['status'] not in {'new', 'retryable'}:
-        raise Blocked('Interrupted attempt remains locked for manual reconciliation.')
-    state.data.update(status='running', run_id=os.environ.get('GITHUB_RUN_ID', 'local'), lock=lock)
+    phase = 'lock acquisition'
+    lock_sha = acquire_ticket_lock(info, state, lock)
+    state.data.update(status='running', run_id=os.environ.get('GITHUB_RUN_ID', 'local'),
+                      lock=lock, lock_sha=lock_sha)
     state.data.pop('last_error', None)
     pr = None
     phase = 'initial checkpoint'
@@ -700,10 +774,13 @@ def process(event, test=False):
         phase = 'final checkpoint and lock release'
         state.data['status'] = 'completed'
         state.save()
-        gh('git/refs/heads/' + lock, 'DELETE')
+        release_lock(lock, lock_sha)
         job_summary('Documentation processing completed: ' + pr['html_url'])
         return state.data
     except Exception as exc:
+        if state.data.get('status') == 'completed':
+            job_summary('Event completed; lock cleanup will be verified on replay.')
+            raise
         retryable = phase in {'PR lookup', 'implementation research', 'draft and documentation build'} or (
             phase == 'PR publication' and state.data.get('stages', {}).get('publication') != 'starting')
         state.data['status'] = 'retryable' if retryable else 'blocked'
@@ -718,7 +795,7 @@ def process(event, test=False):
             elif not retryable:
                 job_summary('No verified documentation PR is available for an outcome comment.')
             if retryable:
-                gh('git/refs/heads/' + lock, 'DELETE')
+                release_lock(lock, lock_sha)
                 job_summary('This preparation failure is retryable. A later eligible event can resume the same event after the issue is corrected.')
         except Exception:
             job_summary('Checkpoint, lock release, or PR notification could not be verified. Inspect the run and PR before retrying.')
