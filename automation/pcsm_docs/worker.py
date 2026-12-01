@@ -522,7 +522,7 @@ def command_failure(label, reason, stdout=None, stderr=None):
     # Neutralize workflow-command delimiters in logs and escape summary HTML.
     print(heading, flush=True)
     for line in details.splitlines():
-        print('  | ' + line.replace('::', ': :'), flush=True)
+        print('  | ' + line.replace('::', ': :').replace('##[', '# #['), flush=True)
     job_summary('### Documentation command failed\n\n' + heading + '\n\n<pre>' + escape(details) + '</pre>')
     raise Blocked(heading + ' Inspect the workflow log or summary; no PR was published.') from None
 

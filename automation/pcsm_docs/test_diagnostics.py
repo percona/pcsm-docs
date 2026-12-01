@@ -30,7 +30,7 @@ class Diagnostics(unittest.TestCase):
         raw = (b'\x1b[31mERROR\x1b[0m configured-secret\n'
                b'https://user:password@host/path?key=private-query\n'
                b'Authorization: Bearer unknown-token\n'
-               b'</pre><script>alert(1)</script>\n::warning::injected')
+               b'</pre><script>alert(1)</script>\n::warning::injected\n##[warning]injected')
         with patch.dict(os.environ, {'GH_TOKEN': 'configured-secret'}), \
                 patch.object(w, 'job_summary') as summary, redirect_stdout(io.StringIO()) as log:
             with self.assertRaises(w.Blocked):
@@ -43,6 +43,7 @@ class Diagnostics(unittest.TestCase):
         self.assertIn('&lt;script&gt;', summary.call_args.args[0])
         self.assertNotIn('<script>', summary.call_args.args[0])
         self.assertNotIn('::warning::', log.getvalue())
+        self.assertNotIn('##[warning]', log.getvalue())
 
     def test_redacts_before_truncation_and_bounds_both_streams(self):
         raw = 'x' * 6000 + 'boundary-secret' + 'y' * 3995
