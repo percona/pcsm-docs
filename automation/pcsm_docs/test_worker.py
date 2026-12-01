@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -302,11 +303,25 @@ class Guards(unittest.TestCase):
             self.assertIn('--cap-drop=ALL', args)
             self.assertIn('--security-opt=no-new-privileges', args)
 
-    def test_codex_model_rejected_before_network(self):
-        with patch.dict(os.environ, {'PCSM_DOCS_MODEL': 'some-codex-model'}), patch.object(w, 'api') as api:
-            with self.assertRaises(w.Blocked):
-                w.model_response({}, '')
-            api.assert_not_called()
+    def test_model_name_is_selected_by_api_capability(self):
+        class FakeResponse:
+            status = 'completed'
+            output_text = '{"blocker":"","summary":"ok","edits":[],"claims":[]}'
+
+        class FakeResponses:
+            def create(self, **kwargs):
+                self.request = kwargs
+                return FakeResponse()
+
+        class FakeClient:
+            def __init__(self, **kwargs):
+                self.responses = FakeResponses()
+
+        import types
+        fake_sdk = types.SimpleNamespace(OpenAI=FakeClient)
+        with patch.dict(sys.modules, {'openai': fake_sdk}),                 patch.dict(os.environ, {'PCSM_DOCS_MODEL': 'some-codex-named-model', 'OPENAI_API_KEY': 'key'}):
+            result = w.model_response({}, '')
+        self.assertEqual(result['summary'], 'ok')
 
 
 class FixtureState:
@@ -336,7 +351,7 @@ class Notifications(unittest.TestCase):
             self.writes.append((path, method))
             if self.fail_write:
                 raise w.ApiError(403)
-            comment = {'id': 321, 'body': body['body'],
+            comment = {'id': 321, 'body': body['body'], 'user': {'login': 'pcsm-docs[bot]'},
                        'html_url': self.pr['html_url'] + '#issuecomment-321'}
             self.comments[:] = [comment]
             if self.timeout_after_write:
@@ -345,18 +360,19 @@ class Notifications(unittest.TestCase):
         return self.comments[0]
 
     def notification(self, outcome='completed'):
-        with patch.object(w, 'gh', side_effect=self.github), \
+        with patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
+                patch.object(w, 'gh', side_effect=self.github), \
                 patch.object(w, 'gh_pages', side_effect=lambda path: self.comments), \
                 patch.dict(os.environ, {'GITHUB_RUN_ID': '1234'}):
             return w.notify(self.state, self.info, self.pr, outcome)
 
     def test_comment_has_verified_context_and_replay_deduplicates(self):
-        self.state.data['stages'].update(review='requested', backlink='verified')
+        self.state.data['stages'].update(review='deferred', backlink='verified')
         url = self.notification()
         self.assertEqual(url, self.comments[0]['html_url'])
         self.assertIn('3.7.9', self.comments[0]['body'])
         self.assertIn('actions/runs/1234', self.comments[0]['body'])
-        self.assertIn('Review request: requested', self.comments[0]['body'])
+        self.assertIn('Draft review: deferred', self.comments[0]['body'])
         self.assertIn('Jira backlink: verified', self.comments[0]['body'])
         self.notification()
         self.assertEqual(len(self.writes), 1)
@@ -384,7 +400,8 @@ class Notifications(unittest.TestCase):
         self.assertEqual(len(self.writes), 1)
 
     def test_readback_mismatch_blocks(self):
-        with patch.object(w, 'gh_pages', return_value=[]), \
+        with patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
+                patch.object(w, 'gh_pages', return_value=[]), \
                 patch.object(w, 'gh', side_effect=[{'id': 321}, {'body': 'different'}]):
             with self.assertRaisesRegex(w.Blocked, 'could not be verified'):
                 w.notify(self.state, self.info, self.pr, 'completed')
@@ -402,7 +419,8 @@ class Notifications(unittest.TestCase):
         previous_body = self.comments[0]['body']
         self.state = FixtureState()
         self.state.key = w.digest('another event')
-        with patch.object(w, 'gh_pages', return_value=[{'body': previous_body}]), \
+        with patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
+                patch.object(w, 'gh_pages', return_value=[{'body': previous_body, 'user': {'login': 'pcsm-docs[bot]'}}]), \
                 patch.object(w, 'gh', side_effect=self.github):
             w.notify(self.state, self.info, self.pr, 'completed')
         self.assertEqual([method for _, method in self.writes], ['POST', 'POST'])
@@ -439,6 +457,7 @@ class Notifications(unittest.TestCase):
                         patch.object(w, 'verify', return_value=self.info), \
                         patch.object(w, 'gh', side_effect=self.github), \
                         patch.object(w, 'gh_pages', side_effect=lambda path: self.comments), \
+                        patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
                         patch.object(w, 'existing_pr', return_value=self.pr if reuse else None), \
                         patch.object(w, 'collect_sources', return_value={'implementation_prs': []}), \
                         patch.object(w, 'draft_and_build', return_value=({}, {})) as draft, \
