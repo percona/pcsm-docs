@@ -1,0 +1,924 @@
+"""PCSM event processor. Direct HTTPS APIs only; no Codex or local connections.
+
+All writes are deterministic application code. Model output is limited to exact
+replacements in existing Markdown files. Documentation builds run in an isolated
+container without worker credentials or network access.
+"""
+import base64
+import copy
+from collections import Counter
+from difflib import SequenceMatcher
+import hashlib
+from html import escape
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from urllib.error import HTTPError
+from urllib.parse import quote, urlencode
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+SITE = 'https://perconadev.atlassian.net'
+REPO = 'percona/pcsm-docs'
+SOURCE_REPO = 'percona/percona-clustersync-mongodb'
+STATE_BRANCH = 'automation/pcsm-event-state'
+STATE_SAVE_ATTEMPTS = 3
+AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
+TARGETS = {'10045': 'In QA', '10043': 'In Doc'}
+
+
+class Blocked(Exception):
+    pass
+
+
+class ApiError(Blocked):
+    def __init__(self, status):
+        self.status = status
+        super().__init__(f'API request failed (HTTP {status}); inspect service access. No automatic write retry.')
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise Blocked('Unexpected API redirect; credentials were not forwarded.')
+
+
+def required(name):
+    value = os.environ.get(name, '')
+    if not value:
+        raise Blocked(f'Missing configuration: {name}')
+    return value
+
+
+def api(url, token, method='GET', body=None, basic=False):
+    headers = {'Accept': 'application/json', 'User-Agent': 'pcsm-docs-event-worker'}
+    if token:
+        headers['Authorization'] = ('Basic ' if basic else 'Bearer ') + token
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers['Content-Type'] = 'application/json'
+    try:
+        with build_opener(NoRedirect).open(Request(url, data, headers, method=method), timeout=180) as r:
+            payload = r.read(2_000_001)
+            if len(payload) > 2_000_000:
+                raise Blocked('API evidence exceeds safe size; manual review required.')
+            return json.loads(payload) if payload else {}
+    except HTTPError as exc:
+        raise ApiError(exc.code) from None
+
+
+def gh_actor():
+    slug = required('PCSM_GITHUB_APP_SLUG')
+    if not re.fullmatch(r'[a-z0-9-]+', slug):
+        raise Blocked('GitHub App slug is missing or invalid.')
+    return slug + '[bot]'
+
+
+def gh(path, method='GET', body=None, source=False):
+    repo = SOURCE_REPO if source else REPO
+    token = os.environ.get('PCSM_SOURCE_TOKEN', '') if source else required('GH_TOKEN')
+    return api(f'https://api.github.com/repos/{repo}/{path}', token, method, body)
+
+
+def jira(path, method='GET', body=None):
+    auth = base64.b64encode((required('JIRA_EMAIL') + ':' + required('JIRA_API_TOKEN')).encode()).decode()
+    return api(SITE + path, auth, method, body, basic=True)
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def validate_event(event):
+    if not isinstance(event, dict) or event.get('schema_version') != 1:
+        raise Blocked('Invalid event schema.')
+    if event.get('event_type') != 'jira.issue.status_changed' or event.get('site_url') != SITE or event.get('board_id') != 141:
+        raise Blocked('Unexpected event source or board.')
+    if not isinstance(event.get('issue_key'), str) or not re.fullmatch(r'PCSM-[1-9][0-9]*', event['issue_key']):
+        raise Blocked('Invalid issue key.')
+    if not isinstance(event.get('event_id'), str) or not re.fullmatch(r'pcsm-[0-9]+-[0-9]{13}-[0-9]+', event['event_id']):
+        raise Blocked('Invalid stable event ID.')
+    transition = event.get('transition', {})
+    if not isinstance(transition, dict) or not isinstance(transition.get('to_id'), str):
+        raise Blocked('Invalid transition schema.')
+    if transition.get('to_id') not in TARGETS or transition.get('to_name') != TARGETS[transition['to_id']]:
+        raise Blocked('Unapproved destination status.')
+    if not re.fullmatch(r'[0-9]{13}', str(event.get('occurred_at_ms', ''))):
+        raise Blocked('Invalid event timestamp.')
+    if not isinstance(transition.get('from_id'), str) or not transition['from_id'].isdigit():
+        raise Blocked('Missing source status ID.')
+    return event
+
+
+def paged_jira(path, key):
+    values, start = [], 0
+    for _ in range(100):
+        page = jira(path + ('&' if '?' in path else '?') + urlencode({'startAt': start, 'maxResults': 100}))
+        batch = page.get(key, [])
+        values.extend(batch)
+        start += len(batch)
+        if page.get('isLast') or start >= page.get('total', 0):
+            return values
+        if not batch:
+            break
+    raise Blocked('Could not read complete Jira evidence.')
+
+
+def fix_version_branch(versions):
+    """Use the exact Jira Fix version name as the existing documentation branch."""
+    if not isinstance(versions, list) or len(versions) != 1:
+        raise Blocked('Exactly one Fix version is required.')
+    version = versions[0]
+    release = version.get('name') if isinstance(version, dict) else None
+    if not isinstance(release, str) or not re.fullmatch(r'[A-Za-z0-9._/-]+', release) or '..' in release:
+        raise Blocked('Fix version must exactly name a valid nonempty documentation branch.')
+    try:
+        base = gh('branches/' + quote(release, safe=''))['commit']['sha']
+    except ApiError as exc:
+        if exc.status == 404:
+            raise Blocked('The branch named by Fix version was not found or is inaccessible; no branch is created.') from None
+        raise
+    return release, release, base
+
+
+def verify(event):
+    validate_event(event)
+    board_filter = required('PCSM_BOARD_FILTER_ID')
+    if not board_filter.isdigit():
+        raise Blocked('Board filter must be the admin-confirmed numeric ID.')
+    config = jira('/rest/agile/1.0/board/141/configuration')
+    if str(config.get('filter', {}).get('id')) != board_filter:
+        raise Blocked('Board 141 does not match the confirmed filter.')
+    key = event['issue_key']
+    result = jira('/rest/api/3/search/jql', 'POST', {
+        'jql': f'filter = {board_filter} AND key = {key}', 'maxResults': 2,
+        'fields': ['summary', 'description', 'status', 'fixVersions', 'customfield_10066', 'issuetype', 'attachment']})
+    issues = result.get('issues', [])
+    if len(issues) != 1 or issues[0]['key'] != key:
+        raise Blocked('Ticket is not in the verified board filter.')
+    issue = issues[0]
+    fields = issue['fields']
+    needs_doc = fields.get('customfield_10066') or {}
+    if needs_doc.get('value') != 'Yes' or fields['status']['id'] != event['transition']['to_id']:
+        raise Blocked('Ticket is stale or Needs Doc is not Yes.')
+    if fields.get('issuetype', {}).get('subtask') or fields.get('issuetype', {}).get('name', '').lower() in {'admin', 'administrative task'}:
+        raise Blocked('Administrative work and subtasks require manual triage.')
+    release, branch, base = fix_version_branch(fields.get('fixVersions', []))
+    histories = paged_jira(f'/rest/api/3/issue/{key}/changelog', 'values')
+    transitions = [(h, item) for h in histories for item in h.get('items', []) if item.get('field') == 'status']
+    if not transitions:
+        raise Blocked('No authoritative status history.')
+    history, item = max(transitions, key=lambda pair: pair[0]['created'])
+    millis = int(datetime.fromisoformat(history['created'].replace('Z', '+00:00')).timestamp() * 1000)
+    transition = event['transition']
+    if (abs(millis - int(event['occurred_at_ms'])) > 1000 or item.get('from') != transition['from_id']
+            or item.get('to') != transition['to_id'] or item.get('fromString') != transition.get('from_name')
+            or item.get('toString') != transition['to_name']):
+        raise Blocked('Event does not match the latest Jira status transition.')
+    if event['event_id'] != f"pcsm-{issue['id']}-{event['occurred_at_ms']}-{transition['to_id']}":
+        raise Blocked('Event ID does not match the authoritative ticket and transition.')
+    return {'issue': issue, 'release': release, 'base': branch, 'sha': base, 'history_id': history['id']}
+
+
+def gh_pages(path, source=False):
+    result = []
+    for page in range(1, 101):
+        batch = gh(path + ('&' if '?' in path else '?') + f'per_page=100&page={page}', source=source)
+        if not isinstance(batch, list):
+            raise Blocked('Unexpected paginated response.')
+        result.extend(batch)
+        if len(batch) < 100:
+            return result
+    raise Blocked('Evidence requires more than 100 pages; manual review required.')
+
+
+def existing_pr(info, test=False):
+    key = info['issue']['key']
+    matches = []
+    for pr in gh_pages('pulls?state=all'):
+        # A ticket mentioned only as related evidence does not own the PR.
+        title = re.sub(r'^\[TEST\]\s+', '', pr['title'])
+        if pr['base']['ref'] == info['base'] and re.match(re.escape(key) + r'(?=[:\s]|$)', title):
+            if test == ('<!-- pcsm-automation-test -->' in (pr.get('body') or '')):
+                matches.append(pr)
+    if len(matches) > 1:
+        raise Blocked('Multiple documentation PRs match this ticket and release; manual review required.')
+    if matches:
+        candidate = matches[0]
+        if (candidate.get('user', {}).get('login') != gh_actor()
+                or AUTOMATION_PR_MARKER not in (candidate.get('body') or '')):
+            raise Blocked('Matching PR is not verified as automation-owned; manual review required.')
+        if candidate['state'] == 'closed' and not candidate.get('merged_at'):
+            raise Blocked('Matching documentation PR is closed without merge; manual review required.')
+        return candidate
+    return None
+
+
+class State:
+    """Public branch contains only opaque IDs, outcome flags, and public PR URLs."""
+    def __init__(self, event, test):
+        self.key = digest({'id': event['event_id'], 'test': test})
+        self.path = '.automation-state/' + self.key + '.json'
+        self.blob_sha = None
+        self.data = {'digest': digest(event), 'status': 'new', 'stages': {}}
+        self.saved_data = None
+        try:
+            f = gh('contents/' + self.path + '?ref=' + quote(STATE_BRANCH, safe=''))
+            self.blob_sha = f['sha']
+            prior = json.loads(base64.b64decode(f['content']))
+            if prior['digest'] != self.data['digest']:
+                raise Blocked('Event-ID conflict: payload changed.')
+            self.data = prior
+            self.saved_data = json.loads(json.dumps(prior))
+        except ApiError as exc:
+            if exc.status != 404:
+                raise
+
+    def refresh_after_conflict(self):
+        try:
+            f = gh('contents/' + self.path + '?ref=' + quote(STATE_BRANCH, safe=''))
+        except ApiError as exc:
+            if exc.status != 404:
+                raise
+            self.blob_sha = None
+            return
+        remote = json.loads(base64.b64decode(f['content']))
+        if remote.get('digest') != self.data['digest']:
+            raise Blocked('Checkpoint event changed concurrently; manual reconciliation required.')
+        if remote == self.data:
+            self.blob_sha = f['sha']
+            self.saved_data = json.loads(json.dumps(remote))
+            return
+        if remote != self.saved_data:
+            raise Blocked('Checkpoint changed concurrently; manual reconciliation required.')
+        self.blob_sha = f['sha']
+
+    def save(self):
+        body = {'message': 'Checkpoint PCSM documentation event', 'branch': STATE_BRANCH,
+                'content': base64.b64encode(json.dumps(self.data, sort_keys=True).encode()).decode()}
+        for attempt in range(STATE_SAVE_ATTEMPTS):
+            body.pop('sha', None)
+            if self.blob_sha:
+                body['sha'] = self.blob_sha
+            try:
+                result = gh('contents/' + self.path, 'PUT', body)
+                self.blob_sha = result['content']['sha']
+                self.saved_data = json.loads(json.dumps(self.data))
+                return
+            except ApiError as exc:
+                if exc.status != 409 or attempt == STATE_SAVE_ATTEMPTS - 1:
+                    raise
+                self.refresh_after_conflict()
+
+    def confirm_saved(self):
+        """Read back an uncertain final write; never retry publication to reconcile it."""
+        try:
+            f = gh('contents/' + self.path + '?ref=' + quote(STATE_BRANCH, safe=''))
+        except ApiError as exc:
+            if exc.status == 404:
+                return False
+            raise
+        remote = json.loads(base64.b64decode(f['content']))
+        if remote != self.data:
+            return False
+        self.blob_sha = f['sha']
+        self.saved_data = copy.deepcopy(remote)
+        return True
+
+
+def ensure_state_branch():
+    try:
+        gh('git/ref/heads/' + STATE_BRANCH)
+    except ApiError as exc:
+        if exc.status != 404:
+            raise
+        sha = gh('git/ref/heads/main')['object']['sha']
+        try:
+            gh('git/refs', 'POST', {'ref': 'refs/heads/' + STATE_BRANCH, 'sha': sha})
+        except ApiError as race:
+            if race.status != 422:
+                raise
+            gh('git/ref/heads/' + STATE_BRANCH)
+
+
+def workflow_run_url():
+    run_id = os.environ.get('GITHUB_RUN_ID', '')
+    return f'https://github.com/{REPO}/actions/runs/{run_id}' if run_id.isdigit() else None
+
+
+def job_summary(message):
+    path = os.environ.get('GITHUB_STEP_SUMMARY')
+    if path:
+        with open(path, 'a') as summary:
+            summary.write(message + '\n\n')
+
+
+def notify(state, info, pr, outcome):
+    """One visible outcome comment per event, reconciled before any uncertain retry."""
+    stage = 'notification_comment'
+    marker = f'<!-- pcsm-docs-event:{state.key} -->'
+    body = (marker + '\n### Documentation automation: ' + outcome + '\n\n'
+            + f"Jira: {SITE}/browse/{info['issue']['key']}\n\n"
+            + f"Target release and branch: `{info['release']}`.\n\n"
+            + 'Draft review: human review is required; this automation does not process review feedback.\n\n'
+            + 'Jira backlink: ' + state.data['stages'].get('backlink', 'not verified') + '.')
+    if outcome == 'blocked':
+        body += '\n\nExisting work is preserved. Inspect the workflow run before retrying.'
+    run_url = workflow_run_url()
+    if run_url:
+        body += f'\n\n[Workflow run]({run_url})'
+
+    def find_comment():
+        matches = [c for c in gh_pages(f"issues/{pr['number']}/comments")
+                   if c.get('user', {}).get('login') == actor
+                   and (c.get('body') or '').startswith(marker + '\n')]
+        if len(matches) > 1:
+            raise Blocked('Multiple event comments found; manual reconciliation required.')
+        return matches[0] if matches else None
+
+    actor = gh_actor()
+    existing = find_comment()
+    if not existing or existing['body'] != body:
+        if not existing and state.data['stages'].get(stage) in {'sending', 'unverified', 'verified'}:
+            raise Blocked('Previous comment write is uncertain or the comment is missing; inspect the PR before retrying.')
+        state.data['stages'][stage] = 'sending'
+        state.save()
+        try:
+            if existing:
+                saved = gh(f"issues/comments/{existing['id']}", 'PATCH', {'body': body})
+            else:
+                saved = gh(f"issues/{pr['number']}/comments", 'POST', {'body': body})
+            existing = gh(f"issues/comments/{saved['id']}")
+            if existing.get('user', {}).get('login') != actor:
+                raise Blocked('GitHub outcome comment author did not match the authenticated app bot.')
+        except Exception:
+            # A timeout can follow a successful write. Only read to reconcile it.
+            state.data['stages'][stage] = 'unverified'
+            existing = find_comment()
+        if not existing or existing.get('user', {}).get('login') != actor or existing.get('body') != body:
+            state.data['stages'][stage] = 'unverified'
+            state.save()
+            raise Blocked('GitHub outcome comment could not be verified; inspect the PR before retrying.')
+    state.data['stages'][stage] = 'verified'
+    state.data['comment_url'] = existing['html_url']
+    state.save()
+    return existing['html_url']
+
+
+def validate_patch(file):
+    patch = file.get('patch')
+    additions, deletions = file.get('additions'), file.get('deletions')
+    if (not isinstance(patch, str) or not patch or type(additions) is not int or additions < 0
+            or type(deletions) is not int or deletions < 0):
+        raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+
+    hunk_pattern = re.compile(r'^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@')
+    added = removed = hunks = 0
+    expected_old = expected_new = seen_old = seen_new = None
+    for line in patch.splitlines():
+        if line.startswith('@@ '):
+            if expected_old is not None and (seen_old != expected_old or seen_new != expected_new):
+                raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+            match = hunk_pattern.match(line)
+            if not match:
+                raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+            expected_old = int(match.group(1) or 1)
+            expected_new = int(match.group(2) or 1)
+            seen_old = seen_new = 0
+            hunks += 1
+        elif expected_old is not None:
+            if line.startswith(' '):
+                seen_old += 1
+                seen_new += 1
+            elif line.startswith('+'):
+                added += 1
+                seen_new += 1
+            elif line.startswith('-'):
+                removed += 1
+                seen_old += 1
+            elif line != r'\ No newline at end of file':
+                raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+        elif not line.startswith(('diff --git ', 'index ', '--- ', '+++ ', 'new file mode ',
+                                  'deleted file mode ', 'old mode ', 'new mode ', 'similarity index ',
+                                  'rename from ', 'rename to ')):
+            raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+
+    if (not hunks or seen_old != expected_old or seen_new != expected_new
+            or added != additions or removed != deletions):
+        raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+
+
+def collect_sources(info):
+    key = info['issue']['key']
+    comments = paged_jira(f'/rest/api/3/issue/{key}/comment', 'comments')
+    links = jira(f'/rest/api/3/issue/{key}/remotelink')
+    raw = json.dumps({'ticket': info['issue'], 'comments': comments, 'links': links})
+    pattern = r'https://github\.com/percona/percona-clustersync-mongodb/pull/([0-9]+)'
+    numbers = sorted(set(re.findall(pattern, raw)))
+    if not numbers:
+        raise Blocked('No explicit implementation PR link in ticket, comments or remote links.')
+    prs = []
+    for number in numbers:
+        pr = gh('pulls/' + number, source=True)
+        files = gh_pages('pulls/' + number + '/files', source=True)
+        for file in files:
+            validate_patch(file)
+        if len(files) != pr.get('changed_files'):
+            raise Blocked('Incomplete implementation PR file list.')
+        prs.append({'pr': pr, 'files': files,
+                    'discussion': gh_pages('issues/' + number + '/comments', source=True),
+                    'reviews': gh_pages('pulls/' + number + '/reviews', source=True),
+                    'inline_comments': gh_pages('pulls/' + number + '/comments', source=True)})
+        refreshed = gh('pulls/' + number, source=True)
+        if (pr['head']['sha'], pr['base']['sha'], pr['state'], pr['merged']) != (
+                refreshed['head']['sha'], refreshed['base']['sha'], refreshed['state'], refreshed['merged']):
+            raise Blocked('Implementation PR changed during evidence collection; review a fresh run.')
+    fields = info['issue']['fields']
+    ticket = {'key': key, 'url': SITE + '/browse/' + key,
+              'summary': fields.get('summary', ''), 'description': fields.get('description'),
+              'comments': [{'id': c['id'], 'body': c.get('body')} for c in comments]}
+    return {'issue_key': key, 'jira': ticket,
+            'implementation_pr_urls': [p['pr']['html_url'] for p in prs],
+            'implementation_prs': prs, 'release': info['release'], 'docs_base': info['base']}
+
+
+SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['blocker', 'summary', 'edits', 'claims'],
+          'properties': {
+              'blocker': {'type': 'string'}, 'summary': {'type': 'string'},
+              'edits': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
+                  'required': ['path', 'old', 'new'], 'properties': {k: {'type': 'string'} for k in ['path', 'old', 'new']}}},
+              'claims': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
+                  'required': ['claim', 'source', 'locator'], 'properties': {k: {'type': 'string'} for k in ['claim', 'source', 'locator']}}}}}
+
+
+def model_response(evidence, instruction):
+    serialized = json.dumps(evidence)
+    if len(serialized) > 500_000:
+        raise Blocked('Source set is too large; no silent truncation. Manual research required.')
+    from openai import OpenAI
+    client = OpenAI(api_key=required('OPENAI_API_KEY'), max_retries=0, timeout=180)
+    response = client.responses.create(
+        model=required('PCSM_DOCS_MODEL'), store=False, max_output_tokens=12000,
+        instructions=Path(__file__).with_name('prompt.txt').read_text() + '\n' + instruction,
+        input=serialized, text={'format': {'type': 'json_schema', 'name': 'documentation_edits',
+                                           'strict': True, 'schema': SCHEMA}})
+    if response.status != 'completed' or not response.output_text:
+        raise Blocked('Drafting response did not complete.')
+    return json.loads(response.output_text)
+
+
+def apply_edits(files, proposal, allowed_sources):
+    if proposal.get('blocker'):
+        # Do not put arbitrary model text (possibly private evidence) in public logs.
+        raise Blocked('Drafting review reported missing or conflicting evidence; manual review required.')
+    if not 1 <= len(proposal.get('edits', [])) <= 10 or not proposal.get('claims'):
+        raise Blocked('Draft requires 1–10 exact edits and a claim-to-source map.')
+    output = dict(files)
+    for edit in proposal['edits']:
+        path = edit['path']
+        if (not path.startswith('docs/') or not path.endswith('.md') or '..' in PurePosixPath(path).parts
+                or '\\' in path or path not in files):
+            raise Blocked('Draft changed a forbidden or new path.')
+        old, new = edit['old'], edit['new']
+        if not old or not new or old == new or output[path].count(old) != 1:
+            raise Blocked('Draft replacement must match exactly once and preserve a nonempty result.')
+        output[path] = output[path].replace(old, new, 1)
+    for claim in proposal['claims']:
+        if claim['source'] not in allowed_sources or not claim['locator'].strip():
+            raise Blocked('Unverified claim source.')
+    changes = {p: value for p, value in output.items() if value != files[p]}
+    if not changes:
+        raise Blocked('Draft contains no net documentation changes.')
+    return changes
+
+
+def clean_env():
+    return {k: os.environ[k] for k in ('PATH', 'LANG', 'TMPDIR', 'SYSTEMROOT', 'HOME', 'XDG_CACHE_HOME') if k in os.environ}
+
+
+def diagnostic_text(output):
+    """Sanitize before truncating so a boundary cannot expose part of a secret."""
+    text = output.decode('utf-8', errors='replace') if isinstance(output, bytes) else (output or '')
+    text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text)
+    for name, value in sorted(os.environ.items(), key=lambda item: len(item[1]), reverse=True):
+        if value and (re.search(r'TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY', name) or name == 'JIRA_EMAIL'):
+            text = text.replace(value, '[REDACTED]')
+    text = re.sub(r'(https?://)[^\s/<>]+@', r'\1[REDACTED]@', text)
+    text = re.sub(r'(https?://[^\s?<>]+)\?[^\s<>]+', r'\1?[REDACTED]', text)
+    text = re.sub(r'(?im)(authorization\s*[:=]\s*)[^\r\n]+', r'\1[REDACTED]', text)
+    text = ''.join(c for c in text if c in '\n\t' or c.isprintable())
+    return ('[Earlier output truncated]\n' + text[-4000:]) if len(text) > 4000 else text
+
+
+def command_failure(label, reason, stdout=None, stderr=None):
+    details = '\n'.join(f'{stream}:\n{diagnostic_text(output)}'
+                        for stream, output in (('stdout', stdout), ('stderr', stderr)) if output)
+    details = details or 'No output captured.'
+    heading = f'{label} failed ({reason}).'
+    # Neutralize workflow-command delimiters in logs and escape summary HTML.
+    print(heading, flush=True)
+    for line in details.splitlines():
+        print('  | ' + line.replace('::', ': :').replace('##[', '# #['), flush=True)
+    job_summary('### Documentation command failed\n\n' + heading + '\n\n<pre>' + escape(details) + '</pre>')
+    raise Blocked(heading + ' Inspect the workflow log or summary; no PR was published.') from None
+
+
+def command(args, cwd=None, *, label):
+    try:
+        result = subprocess.run(args, cwd=cwd, env=clean_env(), capture_output=True, timeout=600)
+    except subprocess.TimeoutExpired as exc:
+        command_failure(label, 'timed out after 600 seconds', exc.stdout, exc.stderr)
+    except OSError as exc:
+        command_failure(label, f'could not start, OS error {exc.errno}')
+    if result.returncode:
+        command_failure(label, f'exit {result.returncode}', result.stdout, result.stderr)
+
+
+def build_image(checkout, root):
+    context = root / 'build-image'
+    context.mkdir()
+    (context / 'requirements.txt').write_bytes((checkout / 'requirements.txt').read_bytes())
+    (context / 'Dockerfile').write_text(
+        'FROM python:3.12-slim\n'
+        'RUN apt-get update && apt-get install -y --no-install-recommends git '
+        '&& rm -rf /var/lib/apt/lists/*\n'
+        'COPY requirements.txt /tmp/requirements.txt\n'
+        'RUN python -m venv /opt/venv && '
+        '/opt/venv/bin/pip install --no-cache-dir -r /tmp/requirements.txt\n'
+        'WORKDIR /workspace\n'
+    )
+    image = 'pcsm-docs-build:' + digest(str(root))[:12]
+    command(['docker', 'build', '--quiet', '--tag', image, str(context)], label='Docker image build')
+    return image
+
+
+def vale_alerts(checkout, paths):
+    result = subprocess.run(['vale', '--config', str(checkout / '.vale.ini'),
+                             '--no-global', '--output=JSON', '--no-exit', *paths], cwd=checkout,
+                            env=clean_env(), capture_output=True, text=True, timeout=600)
+    if result.returncode:
+        raise Blocked('Vale could not validate changed Markdown; no PR was published.')
+    try:
+        parsed = json.loads(result.stdout or '{}')
+    except json.JSONDecodeError:
+        raise Blocked('Vale returned invalid machine-readable output; no PR was published.') from None
+    return [(path, item.get('Line'), tuple(item.get('Span', [])),
+             item.get('Check', ''), item.get('Severity', ''),
+             item.get('Message', ''), item.get('Match', ''))
+            for path, items in parsed.items() for item in items]
+
+
+def validate_changed_markdown(checkout, changes):
+    paths = sorted(path for path in changes if path.endswith('.md'))
+    if not paths:
+        raise Blocked('Draft contains no Markdown files for Vale validation.')
+    # Use exactly the committed styles supplied to both model passes. Do not sync
+    # Packages here: that can silently replace them with a newer upstream release.
+    original = {path: (checkout / path).read_text() for path in paths}
+    baseline = vale_alerts(checkout, paths)
+    for path, content in changes.items():
+        (checkout / path).write_text(content)
+    updated = vale_alerts(checkout, paths)
+    # Carry forward alerts only on unchanged lines, including their column span.
+    # New occurrences elsewhere cannot cancel removed occurrences in the file.
+    line_maps = {}
+    for path in paths:
+        mapping = {}
+        for block in SequenceMatcher(None, original[path].splitlines(),
+                                     changes[path].splitlines(), autojunk=False).get_matching_blocks():
+            mapping.update({block.a + i + 1: block.b + i + 1 for i in range(block.size)})
+        line_maps[path] = mapping
+    retained = [(path, line_maps.get(path, {}).get(line), *rest)
+                for path, line, *rest in baseline
+                if line in line_maps.get(path, {})]
+    additions = list((Counter(updated) - Counter(retained)).elements())
+    errors = [alert for alert in additions if alert[4] == 'error']
+    summary = ['### Vale validation', '',
+               f'- Existing baseline alerts in changed Markdown: {len(baseline)}',
+               f'- New alerts: {len(additions)}; blocking errors: {len(errors)}',
+               '- Policy: block new errors; report warnings and suggestions for human review.']
+    for path, line, span, check, severity, message, match in additions:
+        # Do not echo matched draft text, which could include private Jira evidence.
+        summary.append(f'- New {severity} alert in {path}:{line}, columns {span} ({check}).')
+    job_summary('\n'.join(summary))
+    if errors:
+        raise Blocked('Vale found new error-level alerts in changed Markdown; review the workflow summary.')
+
+
+def build_docs(checkout, site_dir, image):
+    site_dir.mkdir()
+    command([
+        'docker', 'run', '--rm', '--network=none', '--read-only',
+        '--cap-drop=ALL', '--security-opt=no-new-privileges',
+        '--user', f'{os.getuid()}:{os.getgid()}',
+        '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m',
+        '--env', 'HOME=/tmp', '--workdir', '/workspace',
+        '--mount', f'type=bind,source={checkout},target=/workspace,readonly',
+        '--mount', f'type=bind,source={site_dir},target=/site',
+        image, '/opt/venv/bin/mkdocs', 'build', '--strict', '--site-dir', '/site',
+    ], label='MkDocs strict build (Docker)')
+
+
+def draft_and_build(info, evidence, root):
+    checkout = root / 'docs'
+    command(['git', 'clone', '--quiet', '--no-checkout', 'https://github.com/' + REPO + '.git', str(checkout)],
+            label='Git clone')
+    command(['git', 'checkout', '--detach', info['sha']], cwd=checkout, label='Git checkout')
+    files = {str(p.relative_to(checkout)): p.read_text() for p in (checkout / 'docs').rglob('*.md') if not p.is_symlink()}
+    context = dict(files)
+    for name in ('variables.yml', 'mkdocs.yml', 'mkdocs-base.yml', 'AGENTS.md', '.vale.ini', 'CONTRIBUTING.md'):
+        p = checkout / name
+        if p.exists():
+            context[name] = p.read_text()
+    for p in checkout.rglob('AGENTS.md'):
+        context[str(p.relative_to(checkout))] = p.read_text()
+    styles = checkout / '.github' / 'styles'
+    if styles.is_dir():
+        for p in styles.rglob('*'):
+            if p.is_file() and not p.is_symlink():
+                context[str(p.relative_to(checkout))] = p.read_text()
+    evidence['documentation'] = context
+    sources = {evidence['jira']['url']}
+    for pr in evidence['implementation_prs']:
+        sources.add(pr['pr']['html_url'])
+    evidence['allowed_claim_sources'] = sorted(sources)
+    proposal = model_response(evidence, 'Produce a minimal, evidence-backed first draft.')
+    apply_edits(files, proposal, sources)
+    reviewed = model_response({'sources': evidence, 'proposal': proposal},
+                              'Pass 2: critically check every claim, release applicability, public-data suitability, '
+                              'exact edits and writing. Return the corrected proposal or a blocker.')
+    changes = apply_edits(files, reviewed, sources)
+    image = build_image(checkout, root)
+    build_docs(checkout, root / 'baseline', image)
+    validate_changed_markdown(checkout, changes)
+    build_docs(checkout, root / 'site', image)
+    return reviewed, changes
+
+
+def publish(info, proposal, changes, test, state, event, source_prs=()):
+    # Recheck current eligibility immediately before external publication.
+    current = verify(event)
+    if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):
+        raise Blocked('Eligibility or base changed during drafting; review a fresh run.')
+    prior = existing_pr(info, test)
+    if prior:
+        return prior
+    for source in source_prs:
+        snapshot = source['pr']
+        refreshed = gh('pulls/' + str(snapshot['number']), source=True)
+        if (snapshot['head']['sha'], snapshot['base']['sha'], snapshot['state'], snapshot['merged']) != (
+                refreshed['head']['sha'], refreshed['base']['sha'], refreshed['state'], refreshed['merged']):
+            raise Blocked('Implementation PR changed during drafting; review a fresh run.')
+    head = 'automation/' + ('test-' if test else '') + info['issue']['key'].lower() + '-' + digest(info['release'])[:10]
+    state.data['head'] = head
+    state.data['stages']['publication'] = 'starting'
+    state.save()
+    commit = gh('git/commits/' + info['sha'])
+    tree = gh('git/trees', 'POST', {'base_tree': commit['tree']['sha'], 'tree': [
+        {'path': p, 'mode': '100644', 'type': 'blob', 'content': c} for p, c in changes.items()]})
+    new_commit = gh('git/commits', 'POST', {'message': info['issue']['key'] + ': draft feature documentation',
+                                         'tree': tree['sha'], 'parents': [info['sha']]})
+    # A pre-existing head is never overwritten. Reconcile an interrupted run manually.
+    gh('git/refs', 'POST', {'ref': 'refs/heads/' + head, 'sha': new_commit['sha']})
+    claims = '\n'.join('| ' + ' | '.join(str(c[k]).replace('|', '\\|').replace('\n', ' ') for k in ['claim', 'source', 'locator']) + ' |'
+                       for c in proposal['claims'])
+    marker = AUTOMATION_PR_MARKER + '\n'
+    if test:
+        marker += '<!-- pcsm-automation-test -->\n**Controlled IT test. Do not merge.**\n\n'
+    body = (marker + proposal['summary'] + '\n\nJira: ' + SITE + '/browse/' + info['issue']['key']
+            + '\n\n### Claim-to-source map\n\n| Claim | Source | Locator |\n| --- | --- | --- |\n' + claims)
+    pr = gh('pulls', 'POST', {'head': head, 'base': info['base'], 'draft': True,
+                              'title': ('[TEST] ' if test else '') + info['issue']['key'] + ': feature documentation', 'body': body})
+    saved = gh('pulls/' + str(pr['number']))
+    if not saved['draft'] or saved['head']['ref'] != head or saved['base']['ref'] != info['base']:
+        raise Blocked('PR read-back did not match expected draft/head/base.')
+    remote_files = {f['filename'] for f in gh_pages('pulls/' + str(pr['number']) + '/files')}
+    if remote_files != set(changes):
+        raise Blocked('PR file list verification failed.')
+    state.data['pr_url'] = saved['html_url']
+    state.data['stages']['publication'] = 'verified'
+    state.save()
+    return saved
+
+
+def followups(info, pr, state, test):
+    links = jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink")
+    if not any(link.get('object', {}).get('url') == pr['html_url'] for link in links):
+        jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink", 'POST', {
+            'globalId': 'pcsm-docs-pr:' + str(pr['number']),
+            'object': {'url': pr['html_url'], 'title': ('TEST: ' if test else '') + 'Documentation draft PR'}})
+    verified = jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink")
+    if not any(link.get('object', {}).get('url') == pr['html_url'] for link in verified):
+        raise Blocked('Jira backlink was not verified.')
+    state.data['stages']['backlink'] = 'verified'
+    state.data['stages']['review'] = 'deferred'
+    state.save()
+
+
+def current_lock_sha(lock):
+    try:
+        return gh('git/ref/heads/' + lock)['object']['sha']
+    except ApiError as exc:
+        if exc.status == 404:
+            return None
+        raise
+
+
+def release_lock(lock, expected_sha, missing_owner_ok=False):
+    if not expected_sha:
+        raise Blocked('Ticket lock has no ownership marker; manual reconciliation required.')
+    actual = current_lock_sha(lock)
+    if actual is None:
+        return
+    if actual != expected_sha:
+        if missing_owner_ok:
+            return
+        raise Blocked('Ticket lock belongs to another attempt; it was left untouched.')
+    gh('git/refs/heads/' + lock, 'DELETE')
+
+
+def acquire_ticket_lock(info, state, lock):
+    current_status = state.data['status']
+    if current_status == 'retryable' and state.data.get('lock_sha'):
+        if state.data.get('lock') != lock:
+            raise Blocked('Retryable lock checkpoint is inconsistent; manual reconciliation required.')
+        # Keep the recorded owner until its old lock is absent or released. This
+        # also recovers an interruption after saving retryable or during notify.
+        release_lock(lock, state.data['lock_sha'])
+    if current_status == 'locking':
+        if state.data.get('lock') != lock or not state.data.get('lock_sha'):
+            raise Blocked('Lock checkpoint is incomplete; manual reconciliation required.')
+        actual = current_lock_sha(lock)
+        if actual == state.data['lock_sha']:
+            return state.data['lock_sha']
+        if actual is not None:
+            raise Blocked('Ticket is locked by another attempt; replay only after reconciliation.')
+        state.data['status'] = 'new'
+        state.data.pop('lock', None)
+        state.data.pop('lock_sha', None)
+        state.save()
+        current_status = 'new'
+
+    if current_status not in {'new', 'retryable'}:
+        raise Blocked('Previous attempt requires manual reconciliation. No automatic replay of uncertain writes.')
+    base_commit = gh('git/commits/' + info['sha'])
+    marker = gh('git/commits', 'POST', {
+        'message': 'PCSM documentation lock ' + state.key,
+        'tree': base_commit['tree']['sha'], 'parents': [info['sha']]})
+    marker_sha = marker['sha']
+    state.data.update(status='locking', lock=lock, lock_sha=marker_sha)
+    state.save()
+    actual = current_lock_sha(lock)
+    if actual is None:
+        try:
+            gh('git/refs', 'POST', {'ref': 'refs/heads/' + lock, 'sha': marker_sha})
+        except ApiError as exc:
+            actual = current_lock_sha(lock)
+            if actual != marker_sha:
+                if exc.status == 422:
+                    state.data['status'] = current_status
+                    state.data.pop('lock', None)
+                    state.data.pop('lock_sha', None)
+                    state.save()
+                    raise Blocked('Ticket is locked by another or interrupted run; replay only after reconciliation.') from None
+                raise
+    elif actual != marker_sha:
+        state.data['status'] = current_status
+        state.data.pop('lock', None)
+        state.data.pop('lock_sha', None)
+        state.save()
+        raise Blocked('Ticket is locked by another or interrupted run; replay only after reconciliation.')
+    if current_lock_sha(lock) != marker_sha:
+        raise Blocked('Ticket lock creation could not be verified; inspect the checkpoint before retrying.')
+    return marker_sha
+
+
+def process(event, test=False):
+    activation = 'PCSM_DOCS_TEST_ENABLED' if test else 'PCSM_DOCS_ENABLED'
+    if required(activation) != 'true':
+        raise Blocked('Processing is disabled.')
+    validate_event(event)
+    if test:
+        test_issue = required('PCSM_DOCS_TEST_ISSUE')
+        if not re.fullmatch(r'PCSM-[1-9][0-9]*', test_issue) or event['issue_key'] != test_issue:
+            raise Blocked('Test-PR mode is restricted to the configured PCSM_DOCS_TEST_ISSUE.')
+    for name in ('OPENAI_API_KEY', 'PCSM_DOCS_MODEL'):
+        required(name)
+    ensure_state_branch()
+    state = State(event, test)
+    lock = 'automation/pcsm-lock-' + event['issue_key'].lower()
+    if state.data['status'] == 'completed':
+        expected_sha = state.data.get('lock_sha')
+        if expected_sha:
+            if state.data.get('lock', lock) != lock:
+                raise Blocked('Completed lock checkpoint is inconsistent; manual reconciliation required.')
+            release_lock(lock, expected_sha, missing_owner_ok=True)
+        else:
+            job_summary('Completed event has no lock ownership marker; no lock was changed. '
+                        'Any stale lock requires manual reconciliation.')
+        return state.data
+    if state.data['status'] not in {'new', 'retryable', 'locking'}:
+        raise Blocked('Previous attempt requires manual reconciliation. No automatic replay of uncertain writes.')
+    info = verify(event)
+    phase = 'lock acquisition'
+    lock_sha = acquire_ticket_lock(info, state, lock)
+    state.data.update(status='running', run_id=os.environ.get('GITHUB_RUN_ID', 'local'),
+                      lock=lock, lock_sha=lock_sha)
+    state.data.pop('last_error', None)
+    pr = None
+    phase = 'initial checkpoint'
+    completion_persisted = False
+    try:
+        state.save()
+        job_summary('Documentation processing started. Outcomes appear here and on the verified documentation PR.')
+        phase = 'PR lookup'
+        pr = existing_pr(info, test)
+        if pr:
+            state.data['pr_url'] = pr['html_url']
+            state.save()
+        if not pr:
+            phase = 'implementation research'
+            evidence = collect_sources(info)
+            with tempfile.TemporaryDirectory(prefix='pcsm-docs-') as directory:
+                phase = 'draft and documentation build'
+                proposal, changes = draft_and_build(info, evidence, Path(directory))
+                phase = 'PR publication'
+                pr = publish(info, proposal, changes, test, state, event, evidence['implementation_prs'])
+        phase = 'eligibility recheck'
+        current = verify(event)
+        if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):
+            raise Blocked('Eligibility or base changed before PR follow-ups; review a fresh run.')
+        state.data['pr_url'] = pr['html_url']
+        state.save()
+        phase = 'Jira backlink'
+        followups(info, pr, state, test)
+        phase = 'PR outcome comment'
+        notify(state, info, pr, 'draft ready for human review')
+        phase = 'final checkpoint'
+        state.data['status'] = 'completed'
+        try:
+            state.save()
+        except Exception:
+            if not state.confirm_saved():
+                raise
+        completion_persisted = True
+        phase = 'lock release'
+        release_lock(lock, lock_sha)
+        job_summary('Documentation processing completed: ' + pr['html_url'])
+        return state.data
+    except Exception as exc:
+        if completion_persisted:
+            job_summary('Completion checkpoint verified; lock cleanup can be retried while the event is eligible. '
+                        'If Jira has moved on, use the documented manual recovery procedure.')
+            raise
+        if phase == 'final checkpoint':
+            job_summary('Completion checkpoint could not be verified; lock retained. '
+                        'Inspect the persisted checkpoint and publication before manual recovery; '
+                        'automatic replay is not promised.')
+            raise
+        retryable = phase in {'PR lookup', 'implementation research', 'draft and documentation build'} or (
+            phase == 'PR publication' and state.data.get('stages', {}).get('publication') != 'starting')
+        state.data['status'] = 'retryable' if retryable else 'blocked'
+        state.data['last_error'] = str(exc) if isinstance(exc, Blocked) else 'Unexpected worker failure.'
+        job_summary(f"Documentation processing {state.data['status']} during {phase}. " +
+                    (str(exc) if isinstance(exc, Blocked) else 'Unexpected worker failure; manual review required.'))
+        try:
+            state.save()
+            if retryable:
+                release_lock(lock, lock_sha)
+                job_summary('This preparation failure is retryable. Replay the same captured event after '
+                            'correcting the issue, while it remains eligible.')
+            if pr:
+                state.data['pr_url'] = pr['html_url']
+                notify(state, info, pr, 'blocked')
+            elif not retryable:
+                job_summary('No verified documentation PR is available for an outcome comment.')
+        except Exception:
+            job_summary('Checkpoint, lock release, or PR notification could not be verified. Inspect the run and PR before retrying.')
+        # Retain locks whenever a publication or other external write may have started.
+        raise
+
+
+EVENT = {}
+if __name__ == '__main__':
+    try:
+        EVENT = json.loads(required('PCSM_EVENT_JSON'))
+        mode = sys.argv[1]
+        if mode == 'validate':
+            info = verify(EVENT)
+            print('Validated event, Jira history, board, Needs Doc, Fix version and documentation branch. No writes performed.')
+        elif mode in ('process', 'test-pr'):
+            result = process(EVENT, test=mode == 'test-pr')
+            print(json.dumps({k: result[k] for k in ('status', 'pr_url', 'stages') if k in result}))
+        else:
+            raise Blocked('Unknown mode.')
+    except Exception as exc:
+        # Only application-authored blocker messages are public; never print raw source/API responses.
+        message = str(exc) if isinstance(exc, Blocked) else 'Invalid configuration, incomplete evidence, or unexpected worker failure.'
+        job_summary('Documentation automation blocked. ' + message)
+        print(message, file=sys.stderr)
+        sys.exit(1)
