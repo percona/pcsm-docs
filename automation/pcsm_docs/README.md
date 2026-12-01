@@ -1,7 +1,7 @@
 # PCSM documentation events
 
 This workflow runs on GitHub-hosted runners with the Jira, GitHub, and OpenAI Responses APIs.
-Configure a non-Codex model for documentation drafts.
+Configure a model supported by the OpenAI Responses API.
 
 ## Event flow
 
@@ -10,7 +10,7 @@ The validation job checks board membership, Needs Doc, Fix version, and the last
 The worker uses the exact Fix version name as the documentation branch.
 
 A separate job researches the ticket and explicitly linked implementation PRs.
-Two model passes draft and review edits to existing Markdown pages.
+Two model passes draft and revise edits to existing Markdown pages.
 The worker builds baseline and updated documentation in containers without service credentials or network access.
 A successful run creates a draft PR with a claim-to-source map and a verified Jira backlink.
 The worker never merges PRs or changes Jira status.
@@ -21,14 +21,13 @@ Changes that need additional pages or navigation also require manual review.
 ## Notifications
 
 The worker posts the outcome on the documentation PR through the GitHub comments API.
-The comment contains the Jira link, target release, review-request status, backlink status, and workflow-run link.
-A failed run posts a blocked outcome if a verified documentation PR exists.
+The comment contains the Jira link, target release, backlink status, and workflow-run link. A full review-feedback loop is deferred to a follow-up workflow.
+A failed run posts a blocked outcome if a documentation PR is available.
 
 Progress and failures before PR creation appear in the GitHub Actions run summary.
 The worker does not create a placeholder PR just to post a notification.
 
-Each event has a stable comment marker.
-The worker checks for that marker before the worker creates a comment.
+Each event has a stable comment marker. The worker matches markers only on comments authored by the authenticated GitHub App bot.
 An outcome change updates the same comment.
 Completed-event replay creates no additional comment.
 A different eligible event can add its own outcome comment to the same PR.
@@ -36,11 +35,11 @@ A different eligible event can add its own outcome comment to the same PR.
 Subscribe to the PR or watch the repository to receive GitHub notifications.
 Email delivery depends on your [GitHub notification settings](https://docs.github.com/en/subscriptions-and-notifications/get-started/configuring-notifications).
 The worker requires no SMTP service, mail credentials, sender address, or recipient configuration.
-Remove the former `PCSM_SMTP_*` variables and secrets if present.
 
 ## Repository configuration
 
-Keep the Jira rule and both activation flags disabled until the acceptance test succeeds.
+Keep `PCSM_DOCS_ENABLED` false until the controlled acceptance test succeeds and the documentation owner approves production activation.
+Enable `PCSM_DOCS_TEST_ENABLED` and the ticket-restricted Jira rule only for the controlled test, then disable them as described below.
 Configure credentials through your approved secret-management process.
 Do not place credentials in tickets, source files, or dispatch payloads.
 
@@ -51,8 +50,7 @@ Do not place credentials in tickets, source files, or dispatch payloads.
 | `PCSM_DOCS_TEST_ENABLED` | Controlled-test activation flag. Leave `false` or unset during setup. |
 | `PCSM_DOCS_TEST_ISSUE` | Approved test ticket key, required for `test-pr` mode. All other tickets are rejected in that mode. |
 | `PCSM_DOCS_APP_ID` | GitHub App ID, installed on `percona/pcsm-docs`. |
-| `PCSM_DOCS_MODEL` | Approved non-Codex OpenAI model with Responses structured-output support. |
-| `PCSM_COPILOT_REVIEWER` | Optional reviewer login supported by the repository. The outcome comment reports request status. |
+| `PCSM_DOCS_MODEL` | OpenAI model with Responses structured-output support. |
 
 | Repository secret | Purpose |
 | --- | --- |
@@ -65,16 +63,16 @@ Pull requests write permission covers outcome comments through the GitHub issue-
 Model usage has a limit of two requests per draft attempt, with 12,000 output tokens per request.
 The workflow timeout is 45 minutes.
 Configure an API project budget separately.
+The workflow uses the official OpenAI Python SDK with timeouts and SDK retries disabled; model names are selected by Responses API capability, not by name substring.
 
 ### Release selection
 
 The ticket must have exactly one Fix version.
 The worker uses that exact name as the target documentation branch for every release.
 No release number or release-to-branch mapping belongs in workflow configuration.
-The worker ignores the former `PCSM_RELEASE_BRANCHES` configuration.
 
 The branch owner prepares the matching branch and verifies its release content and metadata before processing.
-The worker checks branch existence and uses the returned commit for drafts and builds.
+The worker checks branch existence and uses the returned commit for drafts and builds. That branch also supplies the versioned `.vale.ini`, Vale styles, and contribution guidance used for the change.
 The worker does not create release branches or fall back to `main`.
 
 Missing or multiple Fix versions stop validation.
@@ -149,21 +147,21 @@ An accepted dispatch confirms request acceptance; inspect the GitHub run for the
 4. Run `test-pr` with the verified event.
    Inspect the resulting draft PR, source map, target branch, Jira backlink, and outcome comment.
    The PR title includes `[TEST]` and its description says Do not merge.
-   Verify that the comment links to the workflow run and reflects the review-request status.
+   Verify that the comment links to the workflow run and says automated review feedback is deferred.
 
 5. Replay the same event.
    Confirm that the worker returns the same PR without another model request or comment.
    Other tickets must fail in `test-pr` mode.
    A production PR must not serve as a test PR.
 
-6. Test the Jira rule with its temporary test-ticket restriction and request mode `test-pr`.
-   Coordinate activation and a fresh transition.
+6. Enable the Jira rule with its temporary test-ticket restriction and dispatch mode `test-pr`.
+   Coordinate a fresh eligible transition for the configured test ticket.
    Inspect the Jira audit log and GitHub run.
    Disable the rule and reset `PCSM_DOCS_TEST_ENABLED` to false after the test.
    Do not merge the test PR.
 
 7. Obtain the documentation owner's approval for production activation after the controlled test succeeds.
-   Remove the temporary ticket restriction, select `process`, and set `PCSM_DOCS_ENABLED` to true.
+   Remove the temporary ticket restriction, change the rule's dispatch `mode` to `process`, set `PCSM_DOCS_ENABLED` to true, and enable the Jira rule.
 
 Publication of workflow code does not activate the Jira rule or either processing mode.
 
@@ -184,15 +182,15 @@ A ticket mentioned only in the PR description does not establish ownership.
 Matches must use the exact release branch and test mode.
 Multiple matches or a matching PR closed without merge require manual review.
 
-An interrupted attempt keeps its lock.
+An interrupted attempt with publication or other external writes in progress keeps its lock.
 Inspect its workflow run, checkpoint, branch, PRs, Jira links, and event-marked comment before replay.
 A timed-out comment write triggers a read to check whether GitHub accepted the comment.
 An unverified write requires reconciliation; the worker does not blindly create another comment.
 Reconcile the checkpoint before removing a stale lock, and confirm that no run is active.
 
-If no verified PR exists, use the run summary for failure details.
+If no verified PR exists, use the run summary for failure details. Preparation failures before publication are checkpointed as `retryable` and release the ticket lock; after correcting the cause, a later event can resume the same event. Publication or uncertain writes remain blocked for reconciliation.
 A failed comment request leaves the verified PR intact and the run blocked for review.
-A review-request failure appears in the outcome comment and checkpoint.
+A full review-feedback loop is not implemented in this workflow; outcome comments state that review is deferred.
 
 References:
 
