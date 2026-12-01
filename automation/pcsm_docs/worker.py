@@ -616,8 +616,10 @@ def process(event, test=False):
         job_summary(f'Documentation processing blocked during {phase}. ' +
                     (str(exc) if isinstance(exc, Blocked) else 'Unexpected worker failure; manual review required.'))
         try:
+            if pr:
+                state.data['pr_url'] = pr['html_url']
             state.save()
-            if pr and state.data.get('pr_url'):
+            if pr:
                 notify(state, info, pr, 'blocked')
             else:
                 job_summary('No verified documentation PR is available for an outcome comment.')
