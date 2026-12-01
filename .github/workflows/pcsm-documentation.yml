@@ -114,6 +114,7 @@ jobs:
           JIRA_EMAIL: ${{ secrets.PCSM_JIRA_EMAIL }}
           JIRA_API_TOKEN: ${{ secrets.PCSM_JIRA_API_TOKEN }}
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          PCSM_GITHUB_APP_SLUG: ${{ steps.app.outputs.app-slug }}
           PCSM_SOURCE_TOKEN: ${{ secrets.PCSM_SOURCE_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.PCSM_OPENAI_API_KEY }}
         run: python automation/pcsm_docs/worker.py "$PCSM_MODE"
