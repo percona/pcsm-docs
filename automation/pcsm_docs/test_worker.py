@@ -270,6 +270,7 @@ class Guards(unittest.TestCase):
         with patch.dict(os.environ, env), \
                 patch.object(w, 'ensure_state_branch'), patch.object(w, 'verify', return_value={'sha': 'base'}), \
                 patch.object(w, 'State', return_value=state), patch.object(w, 'gh'), \
+                patch.object(w, 'acquire_ticket_lock', return_value='lock-marker'), \
                 patch.object(w, 'notify') as notify:
             with self.assertRaises(w.ApiError):
                 w.process(event())
@@ -277,10 +278,12 @@ class Guards(unittest.TestCase):
         notify.assert_not_called()
 
     def test_all_pr_states_and_test_reuse(self):
-        normal = {'title': 'PCSM-436: docs', 'body': '', 'base': {'ref': '1.2.0'}, 'state': 'open'}
+        normal = {'title': 'PCSM-436: docs', 'body': w.AUTOMATION_PR_MARKER,
+                  'base': {'ref': '1.2.0'}, 'state': 'open', 'user': {'login': 'pcsm-docs[bot]'}}
         test = copy.deepcopy(normal)
-        test['body'] = '<!-- pcsm-automation-test -->'
-        with patch.object(w, 'gh_pages', return_value=[normal, test]) as pages:
+        test['body'] += '\n<!-- pcsm-automation-test -->'
+        with patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
+                patch.object(w, 'gh_pages', return_value=[normal, test]) as pages:
             info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
             self.assertIs(w.existing_pr(info), normal)
             self.assertIs(w.existing_pr(info, True), test)
@@ -343,6 +346,12 @@ class Notifications(unittest.TestCase):
         self.writes = []
         self.timeout_after_write = False
         self.fail_write = False
+        lock_patch = patch.object(w, 'acquire_ticket_lock', return_value='lock-marker')
+        release_patch = patch.object(w, 'release_lock')
+        lock_patch.start()
+        release_patch.start()
+        self.addCleanup(lock_patch.stop)
+        self.addCleanup(release_patch.stop)
 
     def github(self, path, method='GET', body=None):
         if path.startswith('git/'):
@@ -486,7 +495,8 @@ class Notifications(unittest.TestCase):
                 with self.assertRaisesRegex(w.Blocked, 'Incomplete evidence'):
                     w.process(event())
                 notify.assert_not_called()
-            self.assertIn('No verified documentation PR', summary.read_text())
+            self.assertIn('retryable', summary.read_text())
+            self.assertNotIn('No verified documentation PR', summary.read_text())
 
     def test_changed_eligibility_blocks_followups_on_reused_pr(self):
         env = {'PCSM_DOCS_ENABLED': 'true', 'PCSM_DOCS_MODEL': 'model', 'OPENAI_API_KEY': 'key'}
@@ -521,14 +531,17 @@ class EvidenceAndMatching(unittest.TestCase):
             self.assertIsNone(w.existing_pr(info))
 
     def test_closed_unmerged_and_ambiguous_matches_block(self):
-        pr = {'title': 'PCSM-436: docs', 'body': '', 'base': {'ref': '1.2.0'}, 'state': 'closed'}
+        pr = {'title': 'PCSM-436: docs', 'body': w.AUTOMATION_PR_MARKER,
+              'base': {'ref': '1.2.0'}, 'state': 'closed', 'user': {'login': 'pcsm-docs[bot]'}}
         info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
-        with patch.object(w, 'gh_pages', return_value=[pr]):
+        with patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
+                patch.object(w, 'gh_pages', return_value=[pr]):
             with self.assertRaisesRegex(w.Blocked, 'closed without merge'):
                 w.existing_pr(info)
             pr['merged_at'] = '2026-11-26T00:00:00Z'
             self.assertIs(w.existing_pr(info), pr)
-        with patch.object(w, 'gh_pages', return_value=[pr, dict(pr)]):
+        with patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
+                patch.object(w, 'gh_pages', return_value=[pr, dict(pr)]):
             with self.assertRaisesRegex(w.Blocked, 'Multiple documentation PRs'):
                 w.existing_pr(info)
 
@@ -588,9 +601,10 @@ class EvidenceAndMatching(unittest.TestCase):
             (root / 'docs/docs').mkdir(parents=True)
             (root / 'docs/docs/start.md').write_text('Old text.')
             with patch.object(w, 'command'), patch.object(w, 'build_image'), patch.object(w, 'build_docs'), \
+                    patch.object(w, 'validate_changed_markdown'), \
                     patch.object(w, 'model_response', return_value=proposal) as model:
                 w.draft_and_build(info, evidence, root)
-            expected = sorted([source, w.SITE + '/browse/PCSM-436'])
+            expected = [source]
             self.assertEqual(model.call_args_list[0].args[0]['allowed_claim_sources'], expected)
             self.assertEqual(model.call_args_list[1].args[0]['sources']['allowed_claim_sources'], expected)
 
