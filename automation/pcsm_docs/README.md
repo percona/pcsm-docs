@@ -9,7 +9,9 @@ Jira Automation dispatches a workflow when a ticket enters an eligible status.
 The validation job checks board membership, Needs Doc, Fix version, and the last status transition.
 The worker uses the exact Fix version name as the documentation branch.
 
-A separate job researches the ticket and explicitly linked implementation PRs.
+The worker reads Jira descriptions, comments, and remote links only to discover explicitly linked implementation PRs.
+It does not send Jira text or remote-link details to the model.
+The model receives public implementation PR evidence and target-branch documentation only.
 Two model passes draft and revise edits to existing Markdown pages.
 The worker builds baseline and updated documentation in containers without service credentials or network access.
 A successful run creates a draft PR with a claim-to-source map and a verified Jira backlink.
@@ -27,8 +29,11 @@ A failed run posts a blocked outcome if a documentation PR is available.
 Progress and failures before PR creation appear in the GitHub Actions run summary.
 The worker does not create a placeholder PR just to post a notification.
 
-Each event has a stable comment marker. The worker matches markers only on comments authored by the authenticated GitHub App bot.
+Each event has a stable comment marker. The worker matches markers only on comments authored by the configured GitHub App bot.
 An outcome change updates the same comment.
+
+The worker reuses a documentation PR only when its author is the configured GitHub App bot and its description contains the automation ownership marker.
+A matching human-authored PR stops for manual review.
 Completed-event replay creates no additional comment.
 A different eligible event can add its own outcome comment to the same PR.
 
@@ -173,7 +178,10 @@ Private ticket descriptions and model evidence stay in the runner's temporary di
 Protect the state branch from deletion and restrict edits to automation owners.
 
 An atomic `automation/pcsm-lock-pcsm-<number>` Git ref serializes each ticket across test and production modes.
+The lock points to an event-specific marker commit recorded in the checkpoint before the ref is created.
 Concurrent runs for the same ticket stop for operator review.
+On replay, a completed event removes only the lock whose commit matches its checkpoint.
+A missing or mismatched owner marker requires manual reconciliation.
 Deterministic checkpoint writes reconcile shared-branch conflicts with bounded retries.
 They do not retry PR or comment creation.
 
@@ -183,6 +191,7 @@ Matches must use the exact release branch and test mode.
 Multiple matches or a matching PR closed without merge require manual review.
 
 An interrupted attempt with publication or other external writes in progress keeps its lock.
+If completion was checkpointed before lock cleanup, replay verifies and removes only the matching owned lock.
 Inspect its workflow run, checkpoint, branch, PRs, Jira links, and event-marked comment before replay.
 A timed-out comment write triggers a read to check whether GitHub accepted the comment.
 An unverified write requires reconciliation; the worker does not blindly create another comment.
