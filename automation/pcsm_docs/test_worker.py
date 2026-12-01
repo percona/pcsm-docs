@@ -510,11 +510,31 @@ class EvidenceAndMatching(unittest.TestCase):
 
     def test_mutated_source_pr_blocks_same_file_count(self):
         with self.assertRaisesRegex(w.Blocked, 'changed during evidence collection'):
-            self.source_fixture({'status': 'modified', 'patch': '@@\n-old\n+new'}, changed=True)
+            self.source_fixture({'status': 'modified', 'additions': 1, 'deletions': 1,
+                                 'patch': '@@ -1 +1 @@\n-old\n+new'}, changed=True)
 
     def test_complete_deleted_patch_is_preserved(self):
-        file = {'status': 'removed', 'filename': 'old.go', 'patch': '@@\n-old'}
+        file = {'status': 'removed', 'filename': 'old.go', 'additions': 0, 'deletions': 1,
+                'patch': '@@ -1 +0,0 @@\n-old'}
         self.assertEqual(self.source_fixture(file)['implementation_prs'][0]['files'], [file])
+
+    def test_truncated_patch_hunk_blocks_source_evidence(self):
+        file = {'status': 'modified', 'additions': 2, 'deletions': 1,
+                'patch': '@@ -1,2 +1,3 @@\n context\n-old\n+new'}
+        with self.assertRaisesRegex(w.Blocked, 'diff is incomplete'):
+            self.source_fixture(file)
+
+    def test_patch_counts_must_match_file_metadata(self):
+        file = {'status': 'modified', 'additions': 3, 'deletions': 1,
+                'patch': '@@ -1 +1,2 @@\n-old\n+new\n+extra'}
+        with self.assertRaisesRegex(w.Blocked, 'diff is incomplete'):
+            self.source_fixture(file)
+
+    def test_patch_hunk_lengths_must_match(self):
+        file = {'status': 'modified', 'additions': 1, 'deletions': 1,
+                'patch': '@@ -1,2 +1,2 @@\n-old\n+new'}
+        with self.assertRaisesRegex(w.Blocked, 'diff is incomplete'):
+            self.source_fixture(file)
 
     def test_both_model_passes_receive_canonical_sources(self):
         info = {'issue': {'key': 'PCSM-436'}, 'release': '3.7.9', 'sha': 'base'}

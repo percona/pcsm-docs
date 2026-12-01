@@ -332,6 +332,49 @@ def notify(state, info, pr, outcome):
     return existing['html_url']
 
 
+def validate_patch(file):
+    patch = file.get('patch')
+    additions, deletions = file.get('additions'), file.get('deletions')
+    if (not isinstance(patch, str) or not patch or type(additions) is not int or additions < 0
+            or type(deletions) is not int or deletions < 0):
+        raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+
+    hunk_pattern = re.compile(r'^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@')
+    added = removed = hunks = 0
+    expected_old = expected_new = seen_old = seen_new = None
+    for line in patch.splitlines():
+        if line.startswith('@@ '):
+            if expected_old is not None and (seen_old != expected_old or seen_new != expected_new):
+                raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+            match = hunk_pattern.match(line)
+            if not match:
+                raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+            expected_old = int(match.group(1) or 1)
+            expected_new = int(match.group(2) or 1)
+            seen_old = seen_new = 0
+            hunks += 1
+        elif expected_old is not None:
+            if line.startswith(' '):
+                seen_old += 1
+                seen_new += 1
+            elif line.startswith('+'):
+                added += 1
+                seen_new += 1
+            elif line.startswith('-'):
+                removed += 1
+                seen_old += 1
+            elif line != r'\ No newline at end of file':
+                raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+        elif not line.startswith(('diff --git ', 'index ', '--- ', '+++ ', 'new file mode ',
+                                  'deleted file mode ', 'old mode ', 'new mode ', 'similarity index ',
+                                  'rename from ', 'rename to ')):
+            raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+
+    if (not hunks or seen_old != expected_old or seen_new != expected_new
+            or added != additions or removed != deletions):
+        raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+
+
 def collect_sources(info):
     key = info['issue']['key']
     comments = paged_jira(f'/rest/api/3/issue/{key}/comment', 'comments')
@@ -345,8 +388,8 @@ def collect_sources(info):
     for number in numbers:
         pr = gh('pulls/' + number, source=True)
         files = gh_pages('pulls/' + number + '/files', source=True)
-        if any(not f.get('patch') for f in files):
-            raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
+        for file in files:
+            validate_patch(file)
         if len(files) != pr.get('changed_files'):
             raise Blocked('Incomplete implementation PR file list.')
         prs.append({'pr': pr, 'files': files,
