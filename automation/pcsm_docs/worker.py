@@ -554,6 +554,11 @@ def draft_and_build(info, evidence, root):
             context[name] = p.read_text()
     for p in checkout.rglob('AGENTS.md'):
         context[str(p.relative_to(checkout))] = p.read_text()
+    styles = checkout / '.github' / 'styles'
+    if styles.is_dir():
+        for p in styles.rglob('*'):
+            if p.is_file() and not p.is_symlink():
+                context[str(p.relative_to(checkout))] = p.read_text()
     evidence['documentation'] = context
     sources = {SITE + '/browse/' + info['issue']['key']}
     for pr in evidence['implementation_prs']:
