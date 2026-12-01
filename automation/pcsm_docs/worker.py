@@ -66,6 +66,13 @@ def api(url, token, method='GET', body=None, basic=False):
         raise ApiError(exc.code) from None
 
 
+def gh_actor():
+    actor = api('https://api.github.com/user', required('GH_TOKEN')).get('login', '')
+    if not actor.endswith('[bot]'):
+        raise Blocked('GitHub token is not authenticated as an app bot.')
+    return actor
+
+
 def gh(path, method='GET', body=None, source=False):
     repo = SOURCE_REPO if source else REPO
     token = os.environ.get('PCSM_SOURCE_TOKEN', '') if source else required('GH_TOKEN')
@@ -291,7 +298,7 @@ def notify(state, info, pr, outcome):
     body = (marker + '\n### Documentation automation: ' + outcome + '\n\n'
             + f"Jira: {SITE}/browse/{info['issue']['key']}\n\n"
             + f"Target release and branch: `{info['release']}`.\n\n"
-            + 'Review request: ' + state.data['stages'].get('review', 'not attempted') + '.\n\n'
+            + 'Draft review: deferred to a follow-up workflow; this automation does not claim review completion.\n\n'
             + 'Jira backlink: ' + state.data['stages'].get('backlink', 'not verified') + '.')
     if outcome == 'blocked':
         body += '\n\nExisting work is preserved. Inspect the workflow run before retrying.'
@@ -301,11 +308,13 @@ def notify(state, info, pr, outcome):
 
     def find_comment():
         matches = [c for c in gh_pages(f"issues/{pr['number']}/comments")
-                   if (c.get('body') or '').startswith(marker + '\n')]
+                   if c.get('user', {}).get('login') == actor
+                   and (c.get('body') or '').startswith(marker + '\n')]
         if len(matches) > 1:
             raise Blocked('Multiple event comments found; manual reconciliation required.')
         return matches[0] if matches else None
 
+    actor = gh_actor()
     existing = find_comment()
     if not existing or existing['body'] != body:
         if not existing and state.data['stages'].get(stage) in {'sending', 'unverified', 'verified'}:
@@ -318,11 +327,13 @@ def notify(state, info, pr, outcome):
             else:
                 saved = gh(f"issues/{pr['number']}/comments", 'POST', {'body': body})
             existing = gh(f"issues/comments/{saved['id']}")
+            if existing.get('user', {}).get('login') != actor:
+                raise Blocked('GitHub outcome comment author did not match the authenticated app bot.')
         except Exception:
             # A timeout can follow a successful write. Only read to reconcile it.
             state.data['stages'][stage] = 'unverified'
             existing = find_comment()
-        if not existing or existing.get('body') != body:
+        if not existing or existing.get('user', {}).get('login') != actor or existing.get('body') != body:
             state.data['stages'][stage] = 'unverified'
             state.save()
             raise Blocked('GitHub outcome comment could not be verified; inspect the PR before retrying.')
@@ -417,19 +428,16 @@ def model_response(evidence, instruction):
     serialized = json.dumps(evidence)
     if len(serialized) > 500_000:
         raise Blocked('Source set is too large; no silent truncation. Manual research required.')
-    model = required('PCSM_DOCS_MODEL')
-    if 'codex' in model.lower():
-        raise Blocked('A non-Codex model must be configured.')
-    result = api('https://api.openai.com/v1/responses', required('OPENAI_API_KEY'), 'POST', {
-        'model': model, 'store': False, 'max_output_tokens': 12000,
-        'instructions': Path(__file__).with_name('prompt.txt').read_text() + '\n' + instruction,
-        'input': serialized, 'text': {'format': {'type': 'json_schema', 'name': 'documentation_edits',
-                                               'strict': True, 'schema': SCHEMA}}})
-    if result.get('status') != 'completed':
+    from openai import OpenAI
+    client = OpenAI(api_key=required('OPENAI_API_KEY'), max_retries=0, timeout=180)
+    response = client.responses.create(
+        model=required('PCSM_DOCS_MODEL'), store=False, max_output_tokens=12000,
+        instructions=Path(__file__).with_name('prompt.txt').read_text() + '\n' + instruction,
+        input=serialized, text={'format': {'type': 'json_schema', 'name': 'documentation_edits',
+                                           'strict': True, 'schema': SCHEMA}})
+    if response.status != 'completed' or not response.output_text:
         raise Blocked('Drafting response did not complete.')
-    output = ''.join(c['text'] for item in result.get('output', []) if item.get('type') == 'message'
-                     for c in item.get('content', []) if c.get('type') == 'output_text')
-    return json.loads(output)
+    return json.loads(response.output_text)
 
 
 def apply_edits(files, proposal, allowed_sources):
@@ -458,7 +466,7 @@ def apply_edits(files, proposal, allowed_sources):
 
 
 def clean_env():
-    return {k: os.environ[k] for k in ('PATH', 'LANG', 'TMPDIR', 'SYSTEMROOT') if k in os.environ}
+    return {k: os.environ[k] for k in ('PATH', 'LANG', 'TMPDIR', 'SYSTEMROOT', 'HOME', 'XDG_CACHE_HOME') if k in os.environ}
 
 
 def command(args, cwd=None):
@@ -485,6 +493,41 @@ def build_image(checkout, root):
     return image
 
 
+def vale_alerts(checkout, paths):
+    result = subprocess.run(['vale', '--output=JSON', '--no-exit', *paths], cwd=checkout,
+                            env=clean_env(), capture_output=True, text=True, timeout=600)
+    if result.returncode:
+        raise Blocked('Vale could not validate changed Markdown; no PR was published.')
+    try:
+        parsed = json.loads(result.stdout or '{}')
+    except json.JSONDecodeError:
+        raise Blocked('Vale returned invalid machine-readable output; no PR was published.') from None
+    return [(path, item.get('Check', ''), item.get('Severity', ''),
+             item.get('Message', ''), item.get('Match', ''))
+            for path, items in parsed.items() for item in items]
+
+
+def validate_changed_markdown(checkout, changes):
+    paths = sorted(path for path in changes if path.endswith('.md'))
+    if not paths:
+        raise Blocked('Draft contains no Markdown files for Vale validation.')
+    command(['vale', 'sync', '--config', str(checkout / '.vale.ini')], cwd=checkout)
+    baseline = vale_alerts(checkout, paths)
+    for path, content in changes.items():
+        (checkout / path).write_text(content)
+    updated = vale_alerts(checkout, paths)
+    from collections import Counter
+    additions = list((Counter(updated) - Counter(baseline)).elements())
+    summary = ['### Vale validation', '',
+               f'- Existing baseline alerts in changed Markdown: {len(baseline)}',
+               f'- New alerts: {len(additions)}']
+    for path, check, severity, message, match in additions:
+        summary.append(f'- New {severity} alert in {path} ({check}): {message} [{match}]')
+    job_summary('\n'.join(summary))
+    if additions:
+        raise Blocked('Vale found new editorial alerts in changed Markdown; review the workflow summary.')
+
+
 def build_docs(checkout, site_dir, image):
     site_dir.mkdir()
     command([
@@ -505,7 +548,7 @@ def draft_and_build(info, evidence, root):
     command(['git', 'checkout', '--detach', info['sha']], cwd=checkout)
     files = {str(p.relative_to(checkout)): p.read_text() for p in (checkout / 'docs').rglob('*.md') if not p.is_symlink()}
     context = dict(files)
-    for name in ('variables.yml', 'mkdocs.yml', 'mkdocs-base.yml', 'AGENTS.md'):
+    for name in ('variables.yml', 'mkdocs.yml', 'mkdocs-base.yml', 'AGENTS.md', '.vale.ini', 'CONTRIBUTING.md'):
         p = checkout / name
         if p.exists():
             context[name] = p.read_text()
@@ -524,8 +567,7 @@ def draft_and_build(info, evidence, root):
     changes = apply_edits(files, reviewed, sources)
     image = build_image(checkout, root)
     build_docs(checkout, root / 'baseline', image)
-    for path, content in changes.items():
-        (checkout / path).write_text(content)
+    validate_changed_markdown(checkout, changes)
     build_docs(checkout, root / 'site', image)
     return reviewed, changes
 
@@ -584,15 +626,7 @@ def followups(info, pr, state, test):
     if not any(link.get('object', {}).get('url') == pr['html_url'] for link in verified):
         raise Blocked('Jira backlink was not verified.')
     state.data['stages']['backlink'] = 'verified'
-    reviewer = os.environ.get('PCSM_COPILOT_REVIEWER', '')
-    state.data['stages']['review'] = 'not_configured'
-    if reviewer:
-        try:
-            result = gh(f"pulls/{pr['number']}/requested_reviewers", 'POST', {'reviewers': [reviewer]})
-            requested = {r['login'] for r in result.get('requested_reviewers', [])}
-            state.data['stages']['review'] = 'requested' if reviewer in requested else 'unverified'
-        except ApiError:
-            state.data['stages']['review'] = 'unavailable'
+    state.data['stages']['review'] = 'deferred'
     state.save()
 
 
@@ -611,7 +645,7 @@ def process(event, test=False):
     state = State(event, test)
     if state.data['status'] == 'completed':
         return state.data
-    if state.data['status'] != 'new':
+    if state.data['status'] not in {'new', 'retryable'}:
         raise Blocked('Previous attempt requires manual reconciliation. No automatic replay of uncertain writes.')
     info = verify(event)
     lock = 'automation/pcsm-lock-' + event['issue_key'].lower()
@@ -626,9 +660,10 @@ def process(event, test=False):
     if state.data['status'] == 'completed':
         gh('git/refs/heads/' + lock, 'DELETE')
         return state.data
-    if state.data['status'] != 'new':
+    if state.data['status'] not in {'new', 'retryable'}:
         raise Blocked('Interrupted attempt remains locked for manual reconciliation.')
     state.data.update(status='running', run_id=os.environ.get('GITHUB_RUN_ID', 'local'), lock=lock)
+    state.data.pop('last_error', None)
     pr = None
     phase = 'initial checkpoint'
     try:
@@ -636,6 +671,9 @@ def process(event, test=False):
         job_summary('Documentation processing started. Outcomes appear here and on the verified documentation PR.')
         phase = 'PR lookup'
         pr = existing_pr(info, test)
+        if pr:
+            state.data['pr_url'] = pr['html_url']
+            state.save()
         if not pr:
             phase = 'implementation research'
             evidence = collect_sources(info)
@@ -661,20 +699,25 @@ def process(event, test=False):
         job_summary('Documentation processing completed: ' + pr['html_url'])
         return state.data
     except Exception as exc:
-        state.data['status'] = 'blocked'
-        job_summary(f'Documentation processing blocked during {phase}. ' +
+        retryable = phase in {'PR lookup', 'implementation research', 'draft and documentation build'} or (
+            phase == 'PR publication' and state.data.get('stages', {}).get('publication') != 'starting')
+        state.data['status'] = 'retryable' if retryable else 'blocked'
+        state.data['last_error'] = str(exc) if isinstance(exc, Blocked) else 'Unexpected worker failure.'
+        job_summary(f"Documentation processing {state.data['status']} during {phase}. " +
                     (str(exc) if isinstance(exc, Blocked) else 'Unexpected worker failure; manual review required.'))
         try:
-            if pr:
-                state.data['pr_url'] = pr['html_url']
             state.save()
             if pr:
+                state.data['pr_url'] = pr['html_url']
                 notify(state, info, pr, 'blocked')
-            else:
+            elif not retryable:
                 job_summary('No verified documentation PR is available for an outcome comment.')
+            if retryable:
+                gh('git/refs/heads/' + lock, 'DELETE')
+                job_summary('This preparation failure is retryable. A later eligible event can resume the same event after the issue is corrected.')
         except Exception:
-            job_summary('Checkpoint or PR notification could not be verified. Inspect the run and PR before retrying.')
-        # Preserve the original failure and lock; an operator must reconcile external writes.
+            job_summary('Checkpoint, lock release, or PR notification could not be verified. Inspect the run and PR before retrying.')
+        # Retain locks whenever a publication or other external write may have started.
         raise
 
 
