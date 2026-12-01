@@ -548,7 +548,8 @@ class EvidenceAndMatching(unittest.TestCase):
     def source_fixture(self, file, changed=False):
         url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
         info = {'issue': {'key': 'PCSM-436', 'description': url}, 'release': '3.7.9', 'base': '3.7.9'}
-        pr = {'head': {'sha': 'head'}, 'base': {'sha': 'base'}, 'state': 'closed', 'merged': True, 'changed_files': 1}
+        pr = {'head': {'sha': 'head'}, 'base': {'sha': 'base'}, 'state': 'closed', 'merged': True,
+              'changed_files': 1, 'html_url': url}
         refreshed = copy.deepcopy(pr)
         if changed:
             refreshed['head']['sha'] = 'other-head'
