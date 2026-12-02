@@ -29,7 +29,7 @@ STATE_BRANCH = 'automation/pcsm-event-state'
 STATE_SAVE_ATTEMPTS = 3
 AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
 TARGETS = {'10045': 'In QA', '10043': 'In Doc'}
-BOARD_ID = 978
+BOARD_ID = 141
 
 
 class Blocked(Exception):
