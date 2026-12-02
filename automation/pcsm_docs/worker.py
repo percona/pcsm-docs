@@ -86,7 +86,8 @@ def gh(path, method='GET', body=None, source=False):
 
 def jira(path, method='GET', body=None):
     auth = base64.b64encode((required('JIRA_EMAIL') + ':' + required('JIRA_API_TOKEN')).encode()).decode()
-    return api(SITE + path, auth, method, body, basic=True)
+    jira_api = 'https://api.atlassian.com/ex/jira/07843b62-f0f6-4c9c-9c42-aaad27e6ff03'
+    return api(jira_api + path, auth, method, body, basic=True)
 
 
 def digest(value):
