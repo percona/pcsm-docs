@@ -29,6 +29,7 @@ STATE_BRANCH = 'automation/pcsm-event-state'
 STATE_SAVE_ATTEMPTS = 3
 AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
 TARGETS = {'10045': 'In QA', '10043': 'In Doc'}
+BOARD_ID = 978
 
 
 class Blocked(Exception):
@@ -97,7 +98,7 @@ def digest(value):
 def validate_event(event):
     if not isinstance(event, dict) or event.get('schema_version') != 1:
         raise Blocked('Invalid event schema.')
-    if event.get('event_type') != 'jira.issue.status_changed' or event.get('site_url') != SITE or event.get('board_id') != 141:
+    if event.get('event_type') != 'jira.issue.status_changed' or event.get('site_url') != SITE or event.get('board_id') != BOARD_ID:
         raise Blocked('Unexpected event source or board.')
     if not isinstance(event.get('issue_key'), str) or not re.fullmatch(r'PCSM-[1-9][0-9]*', event['issue_key']):
         raise Blocked('Invalid issue key.')
@@ -151,9 +152,9 @@ def verify(event):
     board_filter = required('PCSM_BOARD_FILTER_ID')
     if not board_filter.isdigit():
         raise Blocked('Board filter must be the admin-confirmed numeric ID.')
-    config = jira('/rest/agile/1.0/board/141/configuration')
+    config = jira(f'/rest/agile/1.0/board/{BOARD_ID}/configuration')
     if str(config.get('filter', {}).get('id')) != board_filter:
-        raise Blocked('Board 141 does not match the confirmed filter.')
+        raise Blocked(f'Board {BOARD_ID} does not match the confirmed filter.')
     key = event['issue_key']
     result = jira('/rest/api/3/search/jql', 'POST', {
         'jql': f'filter = {board_filter} AND key = {key}', 'maxResults': 2,

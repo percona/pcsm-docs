@@ -12,7 +12,7 @@ import worker as w
 
 def event():
     return {'schema_version': 1, 'event_id': 'pcsm-12345-1795608000000-10045',
-            'event_type': 'jira.issue.status_changed', 'site_url': w.SITE, 'board_id': 141,
+            'event_type': 'jira.issue.status_changed', 'site_url': w.SITE, 'board_id': 978,
             'issue_key': 'PCSM-436', 'occurred_at_ms': '1795608000000',
             'transition': {'from_id': '10001', 'to_id': '10045', 'from_name': 'In Progress', 'to_name': 'In QA'}}
 
@@ -28,8 +28,8 @@ class Guards(unittest.TestCase):
             'from': '10001', 'to': '10045', 'fromString': 'In Progress', 'toString': 'In QA'}]}
         return issue, history
 
-    def verify_fixture(self, issue, history, event=None, filter_id=13034):
-        with patch.dict(os.environ, {'PCSM_BOARD_FILTER_ID': '13034'}), \
+    def verify_fixture(self, issue, history, event=None, filter_id=14437):
+        with patch.dict(os.environ, {'PCSM_BOARD_FILTER_ID': '14437'}), \
                 patch.object(w, 'jira', side_effect=[{'filter': {'id': filter_id}}, {'issues': [issue]}]), \
                 patch.object(w, 'gh', return_value={'commit': {'sha': 'base'}}), \
                 patch.object(w, 'paged_jira', return_value=[history]):
@@ -46,9 +46,9 @@ class Guards(unittest.TestCase):
         for release in ['1.2.0', '1.3.0', 'release/1.4']:
             issue['fields']['fixVersions'] = [{'name': release}]
             with self.subTest(release=release), \
-                    patch.dict(os.environ, {'PCSM_BOARD_FILTER_ID': '13034',
+                    patch.dict(os.environ, {'PCSM_BOARD_FILTER_ID': '14437',
                                             'PCSM_RELEASE_BRANCHES': '{"1.2.0":"wrong-branch"}'}), \
-                    patch.object(w, 'jira', side_effect=[{'filter': {'id': 13034}}, {'issues': [issue]}]), \
+                    patch.object(w, 'jira', side_effect=[{'filter': {'id': 14437}}, {'issues': [issue]}]), \
                     patch.object(w, 'gh', return_value={'commit': {'sha': 'selected-sha'}}) as github, \
                     patch.object(w, 'paged_jira', return_value=[history]):
                 info = w.verify(event())
