@@ -97,7 +97,7 @@ pcsm \
     --target "<target-mongodb-uri>"
 ```
 
-No additional HA option is required.
+HA works with the default lease TTL of `10s`. To use a different TTL, set the `--ha-lease-ttl` option or the `PCSM_HA_LEASE_TTL` environment variable when you start the PCSM server.
 
 If you run multiple PCSM instances on the same host, configure a different `--port` for each instance. For protection against a host failure, run the instances on separate hosts or pods.
 
