@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError
@@ -27,6 +28,8 @@ REPO = 'percona/pcsm-docs'
 SOURCE_REPO = 'percona/percona-clustersync-mongodb'
 STATE_BRANCH = 'automation/pcsm-event-state'
 STATE_SAVE_ATTEMPTS = 3
+LOCK_VERIFY_ATTEMPTS = 5
+LOCK_VERIFY_DELAY_SECONDS = 1
 AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
 TARGETS = {'10045': 'In QA', '10043': 'In Doc'}
 BOARD_ID = 141
@@ -743,6 +746,17 @@ def current_lock_sha(lock):
         raise
 
 
+def wait_for_lock_sha(lock, expected_sha):
+    """Allow the new ref to become visible before treating a successful write as uncertain."""
+    for attempt in range(LOCK_VERIFY_ATTEMPTS):
+        actual = current_lock_sha(lock)
+        if actual == expected_sha or actual is not None:
+            return actual
+        if attempt + 1 < LOCK_VERIFY_ATTEMPTS:
+            time.sleep(LOCK_VERIFY_DELAY_SECONDS)
+    return None
+
+
 def release_lock(lock, expected_sha, missing_owner_ok=False):
     if not expected_sha:
         raise Blocked('Ticket lock has no ownership marker; manual reconciliation required.')
@@ -789,25 +803,27 @@ def acquire_ticket_lock(info, state, lock):
     state.save()
     actual = current_lock_sha(lock)
     if actual is None:
+        write_error = None
         try:
             gh('git/refs', 'POST', {'ref': 'refs/heads/' + lock, 'sha': marker_sha})
         except ApiError as exc:
-            actual = current_lock_sha(lock)
-            if actual != marker_sha:
-                if exc.status == 422:
-                    state.data['status'] = current_status
-                    state.data.pop('lock', None)
-                    state.data.pop('lock_sha', None)
-                    state.save()
-                    raise Blocked('Ticket is locked by another or interrupted run; replay only after reconciliation.') from None
-                raise
+            write_error = exc
+        actual = wait_for_lock_sha(lock, marker_sha)
+        if actual != marker_sha and write_error:
+            if write_error.status == 422:
+                state.data['status'] = current_status
+                state.data.pop('lock', None)
+                state.data.pop('lock_sha', None)
+                state.save()
+                raise Blocked('Ticket is locked by another or interrupted run; replay only after reconciliation.') from None
+            raise write_error
     elif actual != marker_sha:
         state.data['status'] = current_status
         state.data.pop('lock', None)
         state.data.pop('lock_sha', None)
         state.save()
         raise Blocked('Ticket is locked by another or interrupted run; replay only after reconciliation.')
-    if current_lock_sha(lock) != marker_sha:
+    if actual != marker_sha:
         raise Blocked('Ticket lock creation could not be verified; inspect the checkpoint before retrying.')
     return marker_sha
 
