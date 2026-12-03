@@ -14,6 +14,7 @@ Every generated documentation PR title starts with `[Doc]`, whether or not an im
 If there is no implementation PR, the worker processes the ticket only when its summary starts with `[Doc]` (case-insensitive).
 That marker opts into an editorial-only path, which preserves technical meaning and blocks requests that require unsupported behavior claims.
 The model receives the ticket summary, description, and comment bodies with their IDs, alongside implementation PR evidence and target-branch documentation.
+For implementation PRs, bot-authored comments and reviews are excluded because they can be stale or speculative; human-authored discussion and reviews remain available.
 This lets it compare user-facing intent and acceptance criteria with the implementation and cite the ticket.
 Account metadata and remote-link details are excluded from model input.
 Only process tickets approved for the configured model service. The prompt prohibits publishing credentials, customer details, or confidential ticket content.
