@@ -332,6 +332,10 @@ def notify(state, info, pr, outcome):
             + f"Target release and branch: `{info['release']}`.\n\n"
             + 'Draft review: human review is required; this automation does not process review feedback.\n\n'
             + 'Jira backlink: ' + state.data['stages'].get('backlink', 'not verified') + '.')
+    clarifications = state.data.get('clarifications', [])
+    if clarifications:
+        body += ('\n\n### Needs SME input before publication\n\n'
+                 + '\n'.join('- ' + question.strip() for question in clarifications))
     if outcome == 'blocked':
         body += '\n\nExisting work is preserved. Inspect the workflow run before retrying.'
     run_url = workflow_run_url()
@@ -464,9 +468,11 @@ def collect_sources(info):
             'implementation_prs': prs, 'release': info['release'], 'docs_base': info['base']}
 
 
-SCHEMA = {'type': 'object', 'additionalProperties': False, 'required': ['blocker', 'summary', 'edits', 'claims'],
+SCHEMA = {'type': 'object', 'additionalProperties': False,
+          'required': ['blocker', 'summary', 'edits', 'claims', 'clarifications'],
           'properties': {
               'blocker': {'type': 'string'}, 'summary': {'type': 'string'},
+              'clarifications': {'type': 'array', 'items': {'type': 'string'}},
               'edits': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
                   'required': ['path', 'old', 'new'], 'properties': {k: {'type': 'string'} for k in ['path', 'old', 'new']}}},
               'claims': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
@@ -491,8 +497,11 @@ def model_response(evidence, instruction):
 
 def apply_edits(files, proposal, allowed_sources):
     if proposal.get('blocker'):
-        # Do not put arbitrary model text (possibly private evidence) in public logs.
-        raise Blocked('Drafting review reported missing or conflicting evidence; manual review required.')
+        raise Blocked('No safe, useful documentation change could be drafted from verified evidence.')
+    clarifications = proposal.get('clarifications', [])
+    if (not isinstance(clarifications, list) or len(clarifications) > 10
+            or any(not isinstance(q, str) or not q.strip() or len(q) > 1000 for q in clarifications)):
+        raise Blocked('Clarification questions are empty, invalid, or exceed the safe limit.')
     if not 1 <= len(proposal.get('edits', [])) <= 10 or not proposal.get('claims'):
         raise Blocked('Draft requires 1–10 exact edits and a claim-to-source map.')
     output = dict(files)
@@ -516,8 +525,6 @@ def apply_edits(files, proposal, allowed_sources):
 
 def validated_model_response(files, evidence, allowed_sources, instruction):
     proposal = model_response(evidence, instruction)
-    if proposal.get('blocker'):
-        apply_edits(files, proposal, allowed_sources)
     try:
         apply_edits(files, proposal, allowed_sources)
         return proposal
@@ -526,7 +533,9 @@ def validated_model_response(files, evidence, allowed_sources, instruction):
             {'evidence': evidence, 'invalid_proposal': proposal, 'validation_error': str(exc)},
             'Correct the proposal to satisfy the validation error. Use exact, unique source text '
             'from the supplied documentation context. Preserve the requested scope and evidence. '
-            'If the change cannot be expressed safely as valid exact replacements, return a blocker.')
+            'Do not use a blocker just because an evidence question remains: omit unsupported claims, '
+            'write a specific clarification question, and return any safe, useful edits. Return a '
+            'blocker only if no safe, useful documentation edit can be made.')
         apply_edits(files, correction, allowed_sources)
         return correction
 
@@ -682,8 +691,9 @@ def draft_and_build(info, evidence, root):
             'The Jira summary starts with [Doc] and no implementation PR is linked. '
             'Treat this as an editorial-only request: make only the requested documentation '
             'change, preserve technical meaning, and do not add or change product behavior '
-            'claims. If the ticket requires a technical claim or behavior change that cannot '
-            'be supported by the ticket and existing target-branch documentation, return a blocker.'
+            'claims. If a requested technical claim or behavior change is unsupported, omit it, '
+            'ask a focused clarification question, and include any safe, useful edits. Return a '
+            'blocker only if no safe, useful documentation edit can be made.'
         )
     sources = {evidence['jira']['url']}
     for pr in evidence['implementation_prs']:
@@ -694,7 +704,9 @@ def draft_and_build(info, evidence, root):
     reviewed = validated_model_response(
         files, {'sources': evidence, 'proposal': proposal}, sources,
         'Pass 2: critically check every claim, release applicability, public-data suitability, '
-        'exact edits and writing. Return the corrected proposal or a blocker.')
+        'exact edits and writing. Keep unsupported claims out of the documentation. Preserve and '
+        'add specific clarification questions for unresolved evidence. Do not return a blocker '
+        'solely because SME review is needed; return a blocker only if no safe, useful edit remains.')
     changes = apply_edits(files, reviewed, sources)
     image = build_image(checkout, root)
     build_docs(checkout, root / 'baseline', image)
@@ -735,6 +747,10 @@ def publish(info, proposal, changes, test, state, event, source_prs=()):
         marker += '<!-- pcsm-automation-test -->\n**Controlled IT test. Do not merge.**\n\n'
     body = (marker + proposal['summary'] + '\n\nJira: ' + SITE + '/browse/' + info['issue']['key']
             + '\n\n### Claim-to-source map\n\n| Claim | Source | Locator |\n| --- | --- | --- |\n' + claims)
+    clarifications = proposal.get('clarifications', [])
+    if clarifications:
+        body += ('\n\n### Needs SME input before publication\n\n'
+                 + '\n'.join('- ' + question.strip() for question in clarifications))
     title_prefix = ('[TEST] ' if test else '') + '[Doc] '
     pr = gh('pulls', 'POST', {'head': head, 'base': info['base'], 'draft': True,
                               'title': title_prefix + info['issue']['key'] + ': feature documentation', 'body': body})
@@ -904,6 +920,8 @@ def process(event, test=False):
             with tempfile.TemporaryDirectory(prefix='pcsm-docs-') as directory:
                 phase = 'draft and documentation build'
                 proposal, changes = draft_and_build(info, evidence, Path(directory))
+                state.data['clarifications'] = proposal.get('clarifications', [])
+                state.save()
                 phase = 'PR publication'
                 pr = publish(info, proposal, changes, test, state, event, evidence['implementation_prs'])
         phase = 'eligibility recheck'
