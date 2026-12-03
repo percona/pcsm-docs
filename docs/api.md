@@ -170,6 +170,7 @@ The following are response fields:
 |-------|------|-------------|
 | `ok` | boolean | Operation success status |
 | `state` | string | Current replication state |
+| `pauseOnInitialSync` | boolean | `true` while the automatic pause at the end of initial sync is pending. PCSM omits this field after it accepts the pause or if no automatic pause was requested. Use `state` to check whether replication is paused. |
 | `info` | string | Additional information about the current state|
 | `error`| string | (optional): The error message if the operation failed.
 | `lagTimeSeconds` | number | Current lag time in logical seconds between source and target clusters. |

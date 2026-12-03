@@ -47,7 +47,11 @@ If a previous active instance resumes after losing its lease, its checkpoint wri
 
 ### Checkpoint recovery
 
-When a standby becomes `ACTIVE`, PCSM resumes replication from the last persisted checkpoint. Failover uses the existing recovery mechanism and happens automatically.
+When a standby becomes `ACTIVE`, PCSM automatically resumes replication from the last saved checkpoint. Failover uses the same checkpoint recovery process as a restart.
+
+After a restart or HA failover, PCSM restores the clone and replication options requested for the run from the checkpoint. Options left on auto stay on auto. The instance restoring the run determines their values. For example, when the replication worker count is on auto, PCSM uses the restoring instance's available CPU count. If the checkpoint was created before PCSM stored these options, PCSM uses the built-in defaults for them.
+
+PCSM also restores any pending `pauseOnInitialSync` request from the checkpoint. The run pauses automatically once when initial sync completes. After you resume replication, a later restart or failover doesn't trigger that automatic pause again. To check whether the pause is pending, see [`GET /status`](api.md#get-status).
 
 Starting with version 1.1.0, HA takeover also keeps the target write concern selected for the run. HA state and checkpoints always use `majority`. However, if you choose a lower write concern for data writes, acknowledged data can roll back after a target primary failover. Read [Configure target write concern](install/usage.md#configure-target-write-concern) before you choose a lower value.
 
@@ -87,7 +91,7 @@ A member that does not send a heartbeat within the stale-member threshold is rem
 
 ## Set up high availability
 
-Run at least two PCSM instances on separate hosts, containers, or pods. Configure every instance with the same source and target clusters.
+Run at least two PCSM instances on separate hosts, containers, or pods. Use hosts with matching specifications for all instances so that host-dependent automatic tuning remains consistent after failover. Configure every instance with the same source and target clusters.
 
 For example, run the following command on each host:
 
