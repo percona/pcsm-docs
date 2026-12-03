@@ -1,1 +1,1 @@
-{"digest": "61601338f29a5a8b7a4aa8ca7a1d9279c1490d32f7f4a7ce7ad18363164f60eb", "lock": "automation/pcsm-lock-pcsm-458", "lock_sha": "1ac5f09e9ef6c163977c90aa88875fa4a2a6581f", "run_id": "47082388930", "stages": {}, "status": "running"}
+{"digest": "61601338f29a5a8b7a4aa8ca7a1d9279c1490d32f7f4a7ce7ad18363164f60eb", "head": "automation/pcsm-458-c1f37a273e", "lock": "automation/pcsm-lock-pcsm-458", "lock_sha": "1ac5f09e9ef6c163977c90aa88875fa4a2a6581f", "run_id": "47082388930", "stages": {"publication": "starting"}, "status": "running"}
