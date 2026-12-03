@@ -647,7 +647,7 @@ def draft_and_build(info, evidence, root):
             if p.is_file() and not p.is_symlink():
                 context[str(p.relative_to(checkout))] = p.read_text()
     evidence['documentation'] = context
-    if evidence['documentation_only']:
+    if evidence.get('documentation_only', False):
         evidence['documentation_only_scope'] = (
             'The Jira summary starts with [Doc] and no implementation PR is linked. '
             'Treat this as an editorial-only request: make only the requested documentation '
