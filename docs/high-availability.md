@@ -47,7 +47,11 @@ If a previous active instance resumes after losing its lease, its checkpoint wri
 
 ### Checkpoint recovery
 
-When a standby becomes `ACTIVE`, PCSM resumes replication from the last persisted checkpoint. Failover uses the existing recovery mechanism and happens automatically.
+When a standby becomes `ACTIVE`, it automatically recovers the run from the last saved checkpoint. PCSM uses the same recovery process after a restart.
+
+PCSM restores the clone and replication options requested for the run from the checkpoint. Settings left on auto stay on auto: the instance restoring the run determines their values rather than reusing values calculated by the original instance. For example, if the replication worker count is on auto, the restoring instance uses its own CPU count. If the checkpoint predates storage of these options, PCSM uses its built-in defaults for clone and replication tuning.
+
+PCSM also restores a pending `pauseOnInitialSync` request from the checkpoint. The run pauses automatically once when initial sync completes. After you resume replication, a later restart or failover doesn't trigger that automatic pause again. See [`GET /status`](api.md#get-status) to check whether the automatic pause is pending.
 
 Starting with version 1.1.0, HA takeover also keeps the target write concern selected for the run. HA state and checkpoints always use `majority`. However, if you choose a lower write concern for data writes, acknowledged data can roll back after a target primary failover. Read [Configure target write concern](install/usage.md#configure-target-write-concern) before you choose a lower value.
 
@@ -88,6 +92,8 @@ A member that does not send a heartbeat within the stale-member threshold is rem
 ## Set up high availability
 
 Run at least two PCSM instances on separate hosts, containers, or pods. Configure every instance with the same source and target clusters.
+
+Run all PCSM instances in the HA deployment on hosts with the same specifications. The instance that takes over resolves automatic tuning settings using its own resources.
 
 For example, run the following command on each host:
 
