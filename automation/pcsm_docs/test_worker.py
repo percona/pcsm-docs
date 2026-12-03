@@ -303,7 +303,9 @@ class Guards(unittest.TestCase):
 
     def test_existing_pr_matches_doc_title_prefixes(self):
         info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
-        for title, test in (('[Doc] PCSM-436: docs', False),
+        for title, test in (('[Automation] [Doc] PCSM-436: docs', False),
+                            ('[TEST] [Automation] [Doc] PCSM-436: docs', True),
+                            ('[Doc] PCSM-436: docs', False),
                             ('[TEST] [Doc] PCSM-436: docs', True)):
             body = w.AUTOMATION_PR_MARKER
             if test:
