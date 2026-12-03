@@ -1,1 +1,1 @@
-{"digest": "a3e39715338605f9ebc33ac7d8f59ec8cbb5e7e58e11a2948beaacd85c7a59fb", "lock": "automation/pcsm-lock-pcsm-459", "lock_sha": "a55c892138033fddb39d49b6ac97ae5c4cde3072", "run_id": "47085520090", "stages": {}, "status": "running"}
+{"digest": "a3e39715338605f9ebc33ac7d8f59ec8cbb5e7e58e11a2948beaacd85c7a59fb", "last_error": "Drafting review reported missing or conflicting evidence; manual review required.", "lock": "automation/pcsm-lock-pcsm-459", "lock_sha": "a55c892138033fddb39d49b6ac97ae5c4cde3072", "run_id": "47085520090", "stages": {}, "status": "retryable"}
