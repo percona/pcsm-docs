@@ -204,6 +204,7 @@ def existing_pr(info, test=False):
     for pr in gh_pages('pulls?state=all'):
         # A ticket mentioned only as related evidence does not own the PR.
         title = re.sub(r'^\[TEST\]\s+', '', pr['title'])
+        title = re.sub(r'^\[Doc\]\s+', '', title, flags=re.IGNORECASE)
         if pr['base']['ref'] == info['base'] and re.match(re.escape(key) + r'(?=[:\s]|$)', title):
             if test == ('<!-- pcsm-automation-test -->' in (pr.get('body') or '')):
                 matches.append(pr)
@@ -416,12 +417,14 @@ def validate_patch(file):
 
 def collect_sources(info):
     key = info['issue']['key']
+    summary = info['issue']['fields'].get('summary', '')
+    documentation_only = bool(re.match(r'^\[Doc\]\s+', summary, flags=re.IGNORECASE))
     comments = paged_jira(f'/rest/api/3/issue/{key}/comment', 'comments')
     links = jira(f'/rest/api/3/issue/{key}/remotelink')
     raw = json.dumps({'ticket': info['issue'], 'comments': comments, 'links': links})
     pattern = r'https://github\.com/percona/percona-clustersync-mongodb/pull/([0-9]+)'
     numbers = sorted(set(re.findall(pattern, raw)))
-    if not numbers:
+    if not numbers and not documentation_only:
         raise Blocked('No explicit implementation PR link in ticket, comments or remote links.')
     prs = []
     for number in numbers:
@@ -444,6 +447,7 @@ def collect_sources(info):
               'summary': fields.get('summary', ''), 'description': fields.get('description'),
               'comments': [{'id': c['id'], 'body': c.get('body')} for c in comments]}
     return {'issue_key': key, 'jira': ticket,
+            'documentation_only': documentation_only and not prs,
             'implementation_pr_urls': [p['pr']['html_url'] for p in prs],
             'implementation_prs': prs, 'release': info['release'], 'docs_base': info['base']}
 
@@ -644,6 +648,14 @@ def draft_and_build(info, evidence, root):
             if p.is_file() and not p.is_symlink():
                 context[str(p.relative_to(checkout))] = p.read_text()
     evidence['documentation'] = context
+    if evidence.get('documentation_only', False):
+        evidence['documentation_only_scope'] = (
+            'The Jira summary starts with [Doc] and no implementation PR is linked. '
+            'Treat this as an editorial-only request: make only the requested documentation '
+            'change, preserve technical meaning, and do not add or change product behavior '
+            'claims. If the ticket requires a technical claim or behavior change that cannot '
+            'be supported by the ticket and existing target-branch documentation, return a blocker.'
+        )
     sources = {evidence['jira']['url']}
     for pr in evidence['implementation_prs']:
         sources.add(pr['pr']['html_url'])
@@ -693,8 +705,9 @@ def publish(info, proposal, changes, test, state, event, source_prs=()):
         marker += '<!-- pcsm-automation-test -->\n**Controlled IT test. Do not merge.**\n\n'
     body = (marker + proposal['summary'] + '\n\nJira: ' + SITE + '/browse/' + info['issue']['key']
             + '\n\n### Claim-to-source map\n\n| Claim | Source | Locator |\n| --- | --- | --- |\n' + claims)
+    title_prefix = ('[TEST] ' if test else '') + '[Doc] '
     pr = gh('pulls', 'POST', {'head': head, 'base': info['base'], 'draft': True,
-                              'title': ('[TEST] ' if test else '') + info['issue']['key'] + ': feature documentation', 'body': body})
+                              'title': title_prefix + info['issue']['key'] + ': feature documentation', 'body': body})
     saved = gh('pulls/' + str(pr['number']))
     if not saved['draft'] or saved['head']['ref'] != head or saved['base']['ref'] != info['base']:
         raise Blocked('PR read-back did not match expected draft/head/base.')

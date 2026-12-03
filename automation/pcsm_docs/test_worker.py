@@ -289,6 +289,20 @@ class Guards(unittest.TestCase):
             self.assertIs(w.existing_pr(info, True), test)
             self.assertEqual(pages.call_args.args[0], 'pulls?state=all')
 
+    def test_existing_pr_matches_doc_title_prefixes(self):
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        for title, test in (('[Doc] PCSM-436: docs', False),
+                            ('[TEST] [Doc] PCSM-436: docs', True)):
+            body = w.AUTOMATION_PR_MARKER
+            if test:
+                body += '\n<!-- pcsm-automation-test -->'
+            pr = {'title': title, 'body': body, 'base': {'ref': '1.2.0'},
+                  'state': 'open', 'user': {'login': 'pcsm-docs[bot]'}}
+            with self.subTest(title=title), \
+                    patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
+                    patch.object(w, 'gh_pages', return_value=[pr]):
+                self.assertIs(w.existing_pr(info, test), pr)
+
     def test_build_environment_excludes_secrets(self):
         with patch.dict(os.environ, {'GH_TOKEN': 'secret', 'OPENAI_API_KEY': 'secret', 'JIRA_API_TOKEN': 'secret'}):
             self.assertFalse({'GH_TOKEN', 'OPENAI_API_KEY', 'JIRA_API_TOKEN'} & w.clean_env().keys())

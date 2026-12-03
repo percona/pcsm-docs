@@ -10,6 +10,9 @@ The validation job checks board membership, Needs Doc, Fix version, and the last
 The worker uses the exact Fix version name as the documentation branch.
 
 The worker discovers explicitly linked implementation PRs from Jira descriptions, comments, and remote links.
+Every generated documentation PR title starts with `[Doc]`, whether or not an implementation PR is linked.
+If there is no implementation PR, the worker processes the ticket only when its summary starts with `[Doc]` (case-insensitive).
+That marker opts into an editorial-only path, which preserves technical meaning and blocks requests that require unsupported behavior claims.
 The model receives the ticket summary, description, and comment bodies with their IDs, alongside implementation PR evidence and target-branch documentation.
 This lets it compare user-facing intent and acceptance criteria with the implementation and cite the ticket.
 Account metadata and remote-link details are excluded from model input.
@@ -104,8 +107,9 @@ Confirm these IDs and the board filter during provisioning.
 The rule needs no schedule or separate email action.
 
 Restrict the controlled-test rule to the ticket configured in `PCSM_DOCS_TEST_ISSUE`.
-The ticket must contain an explicit implementation PR link in its description, comments, or remote links.
-The worker does not follow related Jira issues to discover implementation PRs.
+The ticket must contain an explicit implementation PR link in its description, comments, or remote links, unless its summary starts with `[Doc]`.
+`[Doc]` tickets without an implementation PR are limited to editorial changes supported by the ticket and existing target-branch documentation; technical behavior changes still require implementation evidence.
+All generated documentation PR titles start with `[Doc]`. The worker does not follow related Jira issues to discover implementation PRs.
 
 After the workflow reaches `main`, open the [workflow page](https://github.com/percona/pcsm-docs/actions/workflows/pcsm-documentation.yml).
 Jira must send requests to the dispatch API, not the workflow page:
@@ -152,13 +156,13 @@ An accepted dispatch confirms request acceptance; inspect the GitHub run for the
    Wrong-board, Needs Doc No, stale, and mismatched events must fail without writes.
 
 3. Configure the remaining credentials and model.
-   Confirm the test ticket contains a relevant implementation PR link and exactly one Fix version.
+   Confirm the test ticket contains a relevant implementation PR link or starts with `[Doc]`, and has exactly one Fix version.
    Verify that the matching documentation branch exists with appropriate release content.
    Set `PCSM_DOCS_TEST_ENABLED` to `true`; leave `PCSM_DOCS_ENABLED` false.
 
 4. Run `test-pr` with the verified event.
    Inspect the resulting draft PR, source map, target branch, Jira backlink, and outcome comment.
-   The PR title includes `[TEST]` and its description says Do not merge.
+   The PR title includes `[TEST]` and `[Doc]`, and its description says Do not merge.
    Verify that the comment links to the workflow run and says human review is required.
 
 5. Replay the same event.
