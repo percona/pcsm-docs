@@ -75,7 +75,7 @@ Do not place credentials in tickets, source files, or dispatch payloads.
 | `PCSM_OPENAI_API_KEY` | API project with permission to process the selected ticket and code evidence. |
 
 Pull requests write permission covers outcome comments through the GitHub issue-comments API.
-Model usage has a limit of two requests per draft attempt, with 12,000 output tokens per request.
+Model usage has a limit of four requests per draft attempt: an initial draft, a pass-two review, and at most one correction for each invalid proposal. Each request is limited to 12,000 output tokens.
 The workflow timeout is 45 minutes.
 Configure an API project budget separately.
 The workflow uses the official OpenAI Python SDK with timeouts and SDK retries disabled; model names are selected by Responses API capability, not by name substring.
