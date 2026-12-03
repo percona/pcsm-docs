@@ -206,8 +206,14 @@ def existing_pr(info, test=False):
     matches = []
     for pr in gh_pages('pulls?state=all'):
         # A ticket mentioned only as related evidence does not own the PR.
-        title = re.sub(r'^\[TEST\]\s+', '', pr['title'])
-        title = re.sub(r'^\[Doc\]\s+', '', title, flags=re.IGNORECASE)
+        title = pr['title']
+        # Accept current and legacy title markers so reruns find existing PRs.
+        while True:
+            unprefixed = re.sub(r'^\[(?:TEST|Automation|Doc)\]\s+', '', title,
+                                count=1, flags=re.IGNORECASE)
+            if unprefixed == title:
+                break
+            title = unprefixed
         if pr['base']['ref'] == info['base'] and re.match(re.escape(key) + r'(?=[:\s]|$)', title):
             if test == ('<!-- pcsm-automation-test -->' in (pr.get('body') or '')):
                 matches.append(pr)
@@ -790,7 +796,7 @@ def publish(info, proposal, changes, test, state, event, source_prs=()):
     if clarifications:
         body += ('\n\n### Needs SME input before publication\n\n'
                  + '\n'.join('- ' + question.strip() for question in clarifications))
-    title_prefix = ('[TEST] ' if test else '') + '[Doc] '
+    title_prefix = ('[TEST] ' if test else '') + '[Automation] [Doc] '
     pr = gh('pulls', 'POST', {'head': head, 'base': info['base'], 'draft': True,
                               'title': title_prefix + info['issue']['key'] + ': feature documentation', 'body': body})
     saved = gh('pulls/' + str(pr['number']))
