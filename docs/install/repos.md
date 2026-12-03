@@ -18,7 +18,6 @@ Data migration is a resource-intensive task. Therefore, we recommend installing 
 
 === ":material-debian: On Debian and Ubuntu" 
 
-    Follow these steps:
     {.power-number}
 
     1. Install `percona-release`:
@@ -39,7 +38,6 @@ Data migration is a resource-intensive task. Therefore, we recommend installing 
 
 === ":material-redhat: On RHEL and derivatives" 
 
-    Follow these steps:
     {.power-number}
 
     1. Install `percona-release`:
@@ -60,7 +58,6 @@ Data migration is a resource-intensive task. Therefore, we recommend installing 
 
 === ":fontawesome-brands-amazon: On Amazon Linux 2023" 
 
-    Follow these steps:
     {.power-number}
 
     1. Install `percona-release`:
