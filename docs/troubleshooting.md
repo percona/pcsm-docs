@@ -2,6 +2,16 @@
 
 This guide helps you recover {{pcsm.full_name}} after an unexpected interruption, whether it occurs during initial data clone or real-time replication.
 
+## What checkpoint recovery restores
+
+After a restart or [high availability (HA) failover](high-availability.md#checkpoint-recovery), PCSM restores the clone and replication options requested for the run from the checkpoint. Options left on auto stay on auto, and the instance restoring the run resolves them. For example, when the replication worker count is on auto, PCSM uses the CPU count available to that instance.
+
+If the checkpoint predates storage of these run options, PCSM uses the built-in clone and replication defaults and doesn't schedule an automatic pause.
+
+If the checkpoint records a pending `pauseOnInitialSync` request, PCSM restores it and pauses once when initial sync completes. The checkpoint for that pause records that it has been handled, so a restart or failover after you resume doesn't trigger the same automatic pause again. Check [`/status`](api.md#get-status) to see whether the pause is still pending.
+
+Restoring options doesn't make an interrupted initial clone resumable. If the clone was interrupted, start a new synchronization run as described in the next section.
+
 ## Recover PCSM during initial data clone
 
 {{pcsm.full_name}} can interrupt because of various reasons. For example, it is restarted, abnormally exits or loses connection to the source or destination cluster for an extended time. In any of these cases you must restart the initial data clone.

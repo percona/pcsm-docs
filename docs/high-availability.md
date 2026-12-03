@@ -47,7 +47,7 @@ If a previous active instance resumes after losing its lease, its checkpoint wri
 
 ### Checkpoint recovery
 
-When a standby becomes `ACTIVE`, PCSM resumes replication from the last persisted checkpoint. Failover uses the existing recovery mechanism and happens automatically.
+When a standby becomes `ACTIVE`, PCSM automatically resumes replication from the last saved checkpoint. Failover uses the same recovery process as a restart. See [What checkpoint recovery restores](troubleshooting.md#what-checkpoint-recovery-restores) for details about run options and the automatic pause at the end of initial sync.
 
 Starting with version 1.1.0, HA takeover also keeps the target write concern selected for the run. HA state and checkpoints always use `majority`. However, if you choose a lower write concern for data writes, acknowledged data can roll back after a target primary failover. Read [Configure target write concern](install/usage.md#configure-target-write-concern) before you choose a lower value.
 
@@ -88,6 +88,8 @@ A member that does not send a heartbeat within the stale-member threshold is rem
 ## Set up high availability
 
 Run at least two PCSM instances on separate hosts, containers, or pods. Configure every instance with the same source and target clusters.
+
+Use hosts with the same specifications for all instances in the HA deployment. The instance that takes over resolves automatic settings such as the replication worker count using its own resources.
 
 For example, run the following command on each host:
 
