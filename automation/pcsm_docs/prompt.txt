@@ -36,6 +36,9 @@ Vale configuration, and Vale styles:
 - Avoid em dashes, en dashes, filler, promotional language, and unsupported claims.
 - Preserve existing Markdown and MkDocs conventions; use code formatting for commands, options,
   file paths, and literal values.
+- For `.power-number` list styling, place `{.power-number}` on its own line immediately before
+  the numbered list at the same indentation. Do not invent introductory prose solely to attach
+  the class.
 - The worker runs Vale with the committed target-branch rules on changed Markdown.
   It blocks new error-level alerts and reports new warnings and suggestions for human review.
   Existing alerts on unchanged lines are baseline findings. You cannot run Vale yourself.

@@ -505,6 +505,23 @@ def apply_edits(files, proposal, allowed_sources):
     return changes
 
 
+def validated_model_response(files, evidence, allowed_sources, instruction):
+    proposal = model_response(evidence, instruction)
+    if proposal.get('blocker'):
+        apply_edits(files, proposal, allowed_sources)
+    try:
+        apply_edits(files, proposal, allowed_sources)
+        return proposal
+    except Blocked as exc:
+        correction = model_response(
+            {'evidence': evidence, 'invalid_proposal': proposal, 'validation_error': str(exc)},
+            'Correct the proposal to satisfy the validation error. Use exact, unique source text '
+            'from the supplied documentation context. Preserve the requested scope and evidence. '
+            'If the change cannot be expressed safely as valid exact replacements, return a blocker.')
+        apply_edits(files, correction, allowed_sources)
+        return correction
+
+
 def clean_env():
     return {k: os.environ[k] for k in ('PATH', 'LANG', 'TMPDIR', 'SYSTEMROOT', 'HOME', 'XDG_CACHE_HOME') if k in os.environ}
 
@@ -663,11 +680,12 @@ def draft_and_build(info, evidence, root):
     for pr in evidence['implementation_prs']:
         sources.add(pr['pr']['html_url'])
     evidence['allowed_claim_sources'] = sorted(sources)
-    proposal = model_response(evidence, 'Produce a minimal, evidence-backed first draft.')
-    apply_edits(files, proposal, sources)
-    reviewed = model_response({'sources': evidence, 'proposal': proposal},
-                              'Pass 2: critically check every claim, release applicability, public-data suitability, '
-                              'exact edits and writing. Return the corrected proposal or a blocker.')
+    proposal = validated_model_response(files, evidence, sources,
+                                        'Produce a minimal, evidence-backed first draft.')
+    reviewed = validated_model_response(
+        files, {'sources': evidence, 'proposal': proposal}, sources,
+        'Pass 2: critically check every claim, release applicability, public-data suitability, '
+        'exact edits and writing. Return the corrected proposal or a blocker.')
     changes = apply_edits(files, reviewed, sources)
     image = build_image(checkout, root)
     build_docs(checkout, root / 'baseline', image)
