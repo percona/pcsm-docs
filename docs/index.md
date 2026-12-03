@@ -21,7 +21,7 @@
 * **Multiple targets**: Run several {{pcsm.short}} instances against one source to replicate different namespaces to different target clusters. See [Replicate from one source to multiple targets](https://docs.percona.com/percona-clustersync-for-mongodb/multiple-targets.md).
 * **High availability**: Run two or more {{pcsm.short}} instances for the same source and target. If the active instance fails during replication after the initial clone, a standby takes over and resumes from the last checkpoint. See [High availability](https://docs.percona.com/percona-clustersync-for-mongodb/high-availability.md).
 * **Replication control**: Use `pcsm` commands or the [HTTP API](https://docs.percona.com/percona-clustersync-for-mongodb/api.md) to start, pause, resume, and finalize replication, and to check its status.
-* **Monitoring**: {{pcsm.short}} exposes Prometheus metrics that you can view in [Percona Monitoring and Management](https://pcsm-release-branch-pr-116.onrender.com/pmm-setup.html) or any Prometheus-compatible tool.
+* **Monitoring**: {{pcsm.short}} exposes Prometheus metrics that you can view in [Percona Monitoring and Management](https://docs.percona.com/percona-monitoring-and-management/3/index.html) or any Prometheus-compatible tool.
 
 ## Why you need PCSM
 
