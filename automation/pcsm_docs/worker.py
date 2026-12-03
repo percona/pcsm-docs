@@ -512,7 +512,10 @@ def model_response(evidence, instruction):
 
 
 def apply_edits(files, proposal, allowed_sources):
-    if proposal.get('blocker'):
+    blocker = proposal.get('blocker', '')
+    if not isinstance(blocker, str):
+        raise Blocked('Drafting response is invalid.')
+    if blocker.strip():
         raise Blocked('No safe, useful documentation change could be drafted from verified evidence.')
     clarifications = proposal.get('clarifications', [])
     if (not isinstance(clarifications, list) or len(clarifications) > 10
