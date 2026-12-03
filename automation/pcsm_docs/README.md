@@ -10,7 +10,7 @@ The validation job checks board membership, Needs Doc, Fix version, and the last
 The worker uses the exact Fix version name as the documentation branch.
 
 The worker discovers explicitly linked implementation PRs from Jira descriptions, comments, and remote links.
-Every generated documentation PR title starts with `[Doc]`, whether or not an implementation PR is linked.
+Every generated documentation PR title starts with `[Automation] [Doc]`, whether or not an implementation PR is linked. Controlled-test PRs start with `[TEST] [Automation] [Doc]`.
 If there is no implementation PR, the worker processes the ticket only when its summary starts with `[Doc]` (case-insensitive).
 That marker opts into an editorial-only path, which preserves technical meaning and blocks requests that require unsupported behavior claims.
 The model receives the ticket summary, description, and comment bodies with their IDs, alongside implementation PR evidence and target-branch documentation.
@@ -118,7 +118,7 @@ The rule needs no schedule or separate email action.
 Restrict the controlled-test rule to the ticket configured in `PCSM_DOCS_TEST_ISSUE`.
 The ticket must contain an explicit implementation PR link in its description, comments, or remote links, unless its summary starts with `[Doc]`.
 `[Doc]` tickets without an implementation PR are limited to editorial changes supported by the ticket and existing target-branch documentation; technical behavior changes still require implementation evidence.
-All generated documentation PR titles start with `[Doc]`. The worker does not follow related Jira issues to discover implementation PRs.
+All generated documentation PR titles start with `[Automation] [Doc]`; controlled-test PRs start with `[TEST] [Automation] [Doc]`. The worker also recognizes existing PRs with legacy `[Doc]` titles to prevent duplicates. It does not follow related Jira issues to discover implementation PRs.
 
 After the workflow reaches `main`, open the [workflow page](https://github.com/percona/pcsm-docs/actions/workflows/pcsm-documentation.yml).
 Jira must send requests to the dispatch API, not the workflow page:
