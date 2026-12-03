@@ -20,6 +20,7 @@ def event():
 class Guards(unittest.TestCase):
     def verification_fixture(self, event):
         issue = {'key': 'PCSM-436', 'id': '12345', 'fields': {
+            'summary': 'TEST PCSM-398: Validate doc automation after PR #120',
             'customfield_10066': {'value': 'Yes'}, 'status': {'id': '10045'},
             'fixVersions': [{'name': '1.2.0'}], 'issuetype': {'name': 'Task', 'subtask': False}}}
         from datetime import datetime, timezone
@@ -40,6 +41,7 @@ class Guards(unittest.TestCase):
         issue, history = self.verification_fixture(e)
         verified = self.verify_fixture(issue, history)
         self.assertEqual((verified['base'], verified['history_id']), ('1.2.0', '42'))
+        self.assertNotIn('[Doc]', verified['issue']['fields']['summary'])
 
     def test_fix_version_is_the_exact_target_branch(self):
         issue, history = self.verification_fixture(event())
@@ -172,6 +174,16 @@ class Guards(unittest.TestCase):
         p['blocker'] = 'Missing source'
         with self.assertRaises(w.Blocked):
             w.apply_edits({'docs/start.md': 'Old text.'}, p, {'https://evidence.example'})
+
+    def test_blocker_with_safe_edits_becomes_human_review_question(self):
+        proposal = self.proposal()
+        proposal['blocker'] = 'An evidence detail needs SME review.'
+        prepared = w.prepare_proposal(proposal)
+        self.assertEqual(prepared['blocker'], '')
+        self.assertTrue(prepared['clarifications'])
+        changes = w.apply_edits({'docs/start.md': 'Old text.'}, prepared,
+                                {'https://evidence.example'})
+        self.assertEqual(changes['docs/start.md'], 'New text.')
 
     def test_publication_rechecks_base_before_writes(self):
         info = {'release': '1.2.0', 'base': '1.2.0', 'sha': 'old'}
@@ -351,11 +363,132 @@ class FixtureState:
         self.saves += 1
 
 
+class Publication(unittest.TestCase):
+    def setUp(self):
+        self.info = {
+            'issue': {'key': 'PCSM-461'}, 'release': '1.2.0',
+            'base': '1.2.0', 'sha': 'base-sha',
+        }
+        self.state = FixtureState()
+        self.proposal = {
+            'summary': 'Document restored replication settings.',
+            'claims': [{'claim': 'Settings are restored after restart.',
+                        'source': 'https://perconadev.atlassian.net/browse/PCSM-461',
+                        'locator': 'Acceptance criteria'}],
+            'clarifications': ['Confirm behavior for legacy checkpoints.'],
+        }
+        self.changes = {'docs/restart.md': '# Restart\n\nSettings are restored.\n'}
+        self.calls = []
+        self.created = {
+            'number': 461, 'html_url': 'https://github.com/percona/pcsm-docs/pull/461',
+        }
+        self.saved = {
+            **self.created, 'draft': True,
+            'head': {'ref': 'automation/pcsm-461-' + w.digest('1.2.0')[:10]},
+            'base': {'ref': '1.2.0'},
+        }
+
+    def github(self, path, method='GET', body=None, source=False):
+        self.calls.append((path, method, body, source))
+        if path == 'git/commits/base-sha':
+            return {'tree': {'sha': 'base-tree'}}
+        if path == 'git/trees' and method == 'POST':
+            return {'sha': 'new-tree'}
+        if path == 'git/commits' and method == 'POST':
+            return {'sha': 'new-commit'}
+        if path == 'git/refs' and method == 'POST':
+            return {}
+        if path == 'pulls' and method == 'POST':
+            return self.created
+        if path == 'pulls/461' and method == 'GET':
+            return self.saved
+        raise AssertionError(f'Unexpected GitHub API call: {method} {path}')
+
+    def publish(self, files=None):
+        with patch.object(w, 'verify', return_value=self.info), \
+                patch.object(w, 'existing_pr', return_value=None), \
+                patch.object(w, 'gh', side_effect=self.github), \
+                patch.object(w, 'gh_pages', return_value=files or [{'filename': 'docs/restart.md'}]):
+            return w.publish(self.info, self.proposal, self.changes, False,
+                             self.state, event(), [])
+
+    def test_creates_and_verifies_draft_pr(self):
+        pr = self.publish()
+        create_call = next(call for call in self.calls if call[:2] == ('pulls', 'POST'))
+        payload = create_call[2]
+        self.assertEqual(pr, self.saved)
+        self.assertTrue(payload['draft'])
+        self.assertEqual(payload['head'], self.saved['head']['ref'])
+        self.assertEqual(payload['base'], '1.2.0')
+        self.assertIn('[Doc] PCSM-461', payload['title'])
+        self.assertIn('Claim-to-source map', payload['body'])
+        self.assertIn('Confirm behavior for legacy checkpoints.', payload['body'])
+        self.assertEqual(self.state.data['pr_url'], self.created['html_url'])
+        self.assertEqual(self.state.data['stages']['publication'], 'verified')
+
+    def test_readback_mismatches_block_completion(self):
+        cases = {
+            'not draft': lambda pr: pr.update(draft=False),
+            'wrong head': lambda pr: pr['head'].update(ref='unexpected-branch'),
+            'wrong base': lambda pr: pr['base'].update(ref='main'),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name=name):
+                self.setUp()
+                mutate(self.saved)
+                with self.assertRaisesRegex(w.Blocked, 'read-back did not match'):
+                    self.publish()
+                self.assertNotEqual(self.state.data['stages']['publication'], 'verified')
+                self.assertNotIn('pr_url', self.state.data)
+
+    def test_changed_remote_file_list_blocks_completion(self):
+        with self.assertRaisesRegex(w.Blocked, 'file list verification failed'):
+            self.publish([{'filename': 'docs/unexpected.md'}])
+        self.assertNotEqual(self.state.data['stages']['publication'], 'verified')
+        self.assertNotIn('pr_url', self.state.data)
+
+    def test_existing_head_is_never_overwritten(self):
+        def conflict(path, method='GET', body=None, source=False):
+            if path == 'git/refs' and method == 'POST':
+                self.calls.append((path, method, body, source))
+                raise w.ApiError(422)
+            return self.github(path, method, body, source)
+
+        with patch.object(w, 'verify', return_value=self.info), \
+                patch.object(w, 'existing_pr', return_value=None), \
+                patch.object(w, 'gh', side_effect=conflict):
+            with self.assertRaises(w.ApiError):
+                w.publish(self.info, self.proposal, self.changes, False,
+                          self.state, event(), [])
+        self.assertFalse(any(call[:2] == ('pulls', 'POST') for call in self.calls))
+        self.assertNotEqual(self.state.data['stages']['publication'], 'verified')
+
+    def test_pull_request_api_failure_does_not_mark_publication_verified(self):
+        def reject_create(path, method='GET', body=None, source=False):
+            if path == 'pulls' and method == 'POST':
+                self.calls.append((path, method, body, source))
+                raise w.ApiError(403)
+            return self.github(path, method, body, source)
+
+        with patch.object(w, 'verify', return_value=self.info), \
+                patch.object(w, 'existing_pr', return_value=None), \
+                patch.object(w, 'gh', side_effect=reject_create):
+            with self.assertRaises(w.ApiError):
+                w.publish(self.info, self.proposal, self.changes, False,
+                          self.state, event(), [])
+        self.assertNotIn('pr_url', self.state.data)
+        self.assertNotEqual(self.state.data['stages']['publication'], 'verified')
+
+
 class Notifications(unittest.TestCase):
     def setUp(self):
         self.state = FixtureState()
         self.info = {'issue': {'key': 'PCSM-436'}, 'release': '3.7.9', 'base': '3.7.9', 'sha': 'base'}
-        self.pr = {'number': 42, 'html_url': 'https://github.com/percona/pcsm-docs/pull/42'}
+        self.pr = {
+            'number': 42,
+            'html_url': 'https://github.com/percona/pcsm-docs/pull/42',
+            'body': '### Needs SME input before publication\n\n- Confirm checkpoint compatibility.',
+        }
         self.comments = []
         self.writes = []
         self.timeout_after_write = False
@@ -370,6 +503,8 @@ class Notifications(unittest.TestCase):
     def github(self, path, method='GET', body=None):
         if path.startswith('git/'):
             return {}
+        if method == 'GET' and path == f"pulls/{self.pr['number']}":
+            return self.pr
         if method in {'POST', 'PATCH'}:
             self.writes.append((path, method))
             if self.fail_write:
@@ -397,6 +532,7 @@ class Notifications(unittest.TestCase):
         self.assertIn('actions/runs/1234', self.comments[0]['body'])
         self.assertIn('Draft review: human review is required', self.comments[0]['body'])
         self.assertIn('Jira backlink: verified', self.comments[0]['body'])
+        self.assertIn('Confirm checkpoint compatibility.', self.comments[0]['body'])
         self.notification()
         self.assertEqual(len(self.writes), 1)
         self.assertEqual(self.state.data['stages']['notification_comment'], 'verified')
@@ -425,7 +561,7 @@ class Notifications(unittest.TestCase):
     def test_readback_mismatch_blocks(self):
         with patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
                 patch.object(w, 'gh_pages', return_value=[]), \
-                patch.object(w, 'gh', side_effect=[{'id': 321}, {'body': 'different'}]):
+                patch.object(w, 'gh', side_effect=[self.pr, {'id': 321}, {'body': 'different'}]):
             with self.assertRaisesRegex(w.Blocked, 'could not be verified'):
                 w.notify(self.state, self.info, self.pr, 'completed')
         self.assertEqual(self.state.data['stages']['notification_comment'], 'unverified')
