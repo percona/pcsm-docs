@@ -586,6 +586,27 @@ class EvidenceAndMatching(unittest.TestCase):
                 'patch': '@@ -1 +0,0 @@\n-old'}
         self.assertEqual(self.source_fixture(file)['implementation_prs'][0]['files'], [file])
 
+    def test_bot_authored_pr_comments_are_excluded_from_evidence(self):
+        file = {'status': 'modified', 'filename': 'pcsm.go', 'additions': 1, 'deletions': 1,
+                'patch': '@@ -1 +1 @@\n-old\n+new'}
+        human = {'user': {'login': 'reviewer', 'type': 'User'}, 'body': 'Older checkpoints use built-in defaults.'}
+        bot = {'user': {'login': 'qodo-code-review[bot]', 'type': 'Bot'},
+               'body': 'Older checkpoints restore server-configured options.'}
+        url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
+        pr = {'head': {'sha': 'head'}, 'base': {'sha': 'base'}, 'state': 'closed', 'merged': True,
+              'changed_files': 1, 'html_url': url}
+        with (
+            patch.object(w, 'paged_jira', return_value=[]),
+            patch.object(w, 'jira', return_value=[]),
+            patch.object(w, 'gh', side_effect=[pr, copy.deepcopy(pr)]),
+            patch.object(w, 'gh_pages', side_effect=[[file], [bot, human], [bot], [human, bot]]),
+        ):
+            source = w.collect_sources({'issue': {'key': 'PCSM-459', 'fields': {'description': url}},
+                                        'release': '1.2.0', 'base': '1.2.0'})['implementation_prs'][0]
+        self.assertEqual(source['discussion'], [human])
+        self.assertEqual(source['reviews'], [])
+        self.assertEqual(source['inline_comments'], [human])
+
     def test_truncated_patch_hunk_blocks_source_evidence(self):
         file = {'status': 'modified', 'additions': 2, 'deletions': 1,
                 'patch': '@@ -1,2 +1,3 @@\n context\n-old\n+new'}

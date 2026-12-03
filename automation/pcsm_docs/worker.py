@@ -418,6 +418,15 @@ def validate_patch(file):
         raise Blocked('Implementation diff is incomplete or contains binary evidence; manual research required.')
 
 
+def without_bot_comments(items):
+    """Keep human discussion; bot summaries and reviews may be stale or speculative."""
+    return [item for item in items if not (
+        isinstance(item.get('user'), dict)
+        and (item['user'].get('type') == 'Bot'
+             or str(item['user'].get('login', '')).endswith('[bot]'))
+    )]
+
+
 def collect_sources(info):
     key = info['issue']['key']
     summary = info['issue']['fields'].get('summary', '')
@@ -438,9 +447,9 @@ def collect_sources(info):
         if len(files) != pr.get('changed_files'):
             raise Blocked('Incomplete implementation PR file list.')
         prs.append({'pr': pr, 'files': files,
-                    'discussion': gh_pages('issues/' + number + '/comments', source=True),
-                    'reviews': gh_pages('pulls/' + number + '/reviews', source=True),
-                    'inline_comments': gh_pages('pulls/' + number + '/comments', source=True)})
+                    'discussion': without_bot_comments(gh_pages('issues/' + number + '/comments', source=True)),
+                    'reviews': without_bot_comments(gh_pages('pulls/' + number + '/reviews', source=True)),
+                    'inline_comments': without_bot_comments(gh_pages('pulls/' + number + '/comments', source=True))})
         refreshed = gh('pulls/' + number, source=True)
         if (pr['head']['sha'], pr['base']['sha'], pr['state'], pr['merged']) != (
                 refreshed['head']['sha'], refreshed['base']['sha'], refreshed['state'], refreshed['merged']):
