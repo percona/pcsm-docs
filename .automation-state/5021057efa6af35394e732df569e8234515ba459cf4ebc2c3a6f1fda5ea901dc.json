@@ -1,1 +1,1 @@
-{"digest": "2dddca019154b691acafbf4df58a5b12da3ed48a0d5c27c5e3e9f0cbda8f89f7", "lock": "automation/pcsm-lock-pcsm-454", "lock_sha": "824e001f6b3ee24d434252840f6a0db0bb29adb7", "run_id": "47059541150", "stages": {}, "status": "running"}
+{"digest": "2dddca019154b691acafbf4df58a5b12da3ed48a0d5c27c5e3e9f0cbda8f89f7", "last_error": "No explicit implementation PR link in ticket, comments or remote links.", "lock": "automation/pcsm-lock-pcsm-454", "lock_sha": "824e001f6b3ee24d434252840f6a0db0bb29adb7", "run_id": "47059541150", "stages": {}, "status": "retryable"}
