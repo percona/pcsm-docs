@@ -24,10 +24,18 @@ It blocks new errors and reports new warnings and suggestions in the run summary
 Baseline alerts match only unchanged lines and column spans, accounting for shifted line numbers.
 The worker builds baseline and updated documentation in containers without service credentials or network access.
 A successful run creates a draft PR with a claim-to-source map and a verified Jira backlink.
+When evidence needs SME clarification, unsupported claims are withheld and the draft PR is still
+created. With an implementation PR, the worker drafts from its description, diff, tests, Jira
+acceptance criteria, and target-branch docs. It follows explicit upstream references when their
+contents are supplied; otherwise, it puts the link and a question in the PR for human review.
+The PR description and outcome comment list focused questions under “Needs SME input before
+publication.” Evidence gaps do not bypass exact-edit, source, Vale, or strict-build validation.
+Bot summaries such as Qodo are not treated as technical evidence; humans resolve open questions.
 The worker never merges PRs or changes Jira status.
 
-Missing evidence, ambiguous releases, inaccessible attachments, and failed strict builds require manual review.
-Changes that need additional pages or navigation also require manual review.
+Only operational failures, unsupported page or navigation changes, invalid edits, or failed strict
+builds stop PR creation. Uncertainty about a claim goes into the PR description and comments for
+human review instead.
 
 ## Notifications
 
