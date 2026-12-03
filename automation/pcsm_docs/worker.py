@@ -204,6 +204,7 @@ def existing_pr(info, test=False):
     for pr in gh_pages('pulls?state=all'):
         # A ticket mentioned only as related evidence does not own the PR.
         title = re.sub(r'^\[TEST\]\s+', '', pr['title'])
+        title = re.sub(r'^\[Doc\]\s+', '', title, flags=re.IGNORECASE)
         if pr['base']['ref'] == info['base'] and re.match(re.escape(key) + r'(?=[:\s]|$)', title):
             if test == ('<!-- pcsm-automation-test -->' in (pr.get('body') or '')):
                 matches.append(pr)
