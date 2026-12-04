@@ -212,7 +212,7 @@ They do not retry PR or comment creation.
 The duplicate check requires the ticket key at the start of the PR title, after any `[TEST]` prefix.
 A ticket mentioned only in the PR description does not establish ownership.
 Matches must use the exact release branch and test mode.
-Multiple matches or a matching PR closed without merge require manual review.
+Multiple matches or a matching PR closed without merge require manual review by default. For a one-off test, the `allow_multiple_prs` workflow input is disabled by default; when explicitly enabled, the worker creates a fresh run-specific draft PR and leaves every existing PR unchanged. Disable and remove this temporary override after the test.
 
 An interrupted attempt with publication or other external writes in progress keeps its lock.
 If completion was checkpointed before lock cleanup, replay verifies and removes only the matching owned lock.
