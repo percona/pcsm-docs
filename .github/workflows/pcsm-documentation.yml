@@ -63,7 +63,7 @@ jobs:
   process:
     needs: validate
     if: inputs.mode == 'process'
-    # One writer per ticket, including replay cleanup, across test and production.
+    # One writer per ticket, including replay cleanup.
     # Ref reads and deletes are separate API calls, so they need this serialization.
     concurrency:
       group: pcsm-documentation-${{ fromJSON(inputs.event_json).issue_key }}
