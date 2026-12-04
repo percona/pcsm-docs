@@ -617,9 +617,14 @@ def implementation_pr_changed(before, after):
         and before.get('merge_commit_sha') == after.get('merge_commit_sha')
         and before.get('merged_at') == after.get('merged_at')
     )
-    changed = any(before.get(field) != after.get(field) for field in (
+    changed_fields = [
         'title', 'body', 'state', 'merged', 'merged_at', 'merge_commit_sha',
-        'updated_at', 'changed_files', 'additions', 'deletions'))
+        'changed_files', 'additions', 'deletions']
+    # A merged PR's updated_at can move for comment-only activity; compare its
+    # source evidence and merge identity instead of treating that as a code change.
+    if not stable_merge:
+        changed_fields.append('updated_at')
+    changed = any(before.get(field) != after.get(field) for field in changed_fields)
     changed = changed or before_head != after_head or before_base.get('ref') != after_base.get('ref')
     if not stable_merge and before_base.get('sha') != after_base.get('sha'):
         changed = True
