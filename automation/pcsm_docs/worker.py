@@ -507,7 +507,6 @@ def collect_sources(info):
     if not numbers and not documentation_only and not development_reports_prs:
         raise Blocked('No implementation PR link was found in the ticket or Jira Development summary.')
     prs = []
-    prs = []
     for number in numbers:
         pr = gh('pulls/' + number, source=True)
         files = gh_pages('pulls/' + number + '/files', source=True)
@@ -541,11 +540,11 @@ def collect_sources(info):
                 f'Jira reports implementation PR activity, but its total count could not be read. '
                 f'Automation resolved {resolved_pr_count} PRs. Please confirm the complete implementation '
                 'set and release applicability.')
-        elif resolved_pr_count < development_count:
+        elif resolved_pr_count != development_count:
             development_pr_gap = (
                 f'Jira reports {development_count} implementation PRs, but automation resolved '
-                f'{resolved_pr_count} from ticket links and ticket-key search. Please identify or link '
-                'the remaining PRs and confirm release applicability.')
+                f'{resolved_pr_count} candidates from ticket links and ticket-key search. Please '
+                'identify any missing or unrelated PRs and confirm release applicability.')
 
     fields = info['issue']['fields']
     ticket = {'key': key, 'url': SITE + '/browse/' + key,
