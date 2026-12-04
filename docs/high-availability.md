@@ -51,6 +51,12 @@ When a standby becomes `ACTIVE`, PCSM resumes replication from the last persiste
 
 Starting with version 1.1.0, HA takeover also keeps the target write concern selected for the run. HA state and checkpoints always use `majority`. However, if you choose a lower write concern for data writes, acknowledged data can roll back after a target primary failover. Read [Configure target write concern](install/usage.md#configure-target-write-concern) before you choose a lower value.
 
+After a restart or failover, PCSM restores the run's saved clone and replication settings, including the collection-level bulk write override. Startup flags and environment variables on the restoring instance don't override these settings. Settings left on automatic are recalculated on that instance. For example, the automatic replication worker count depends on the number of logical CPUs available to the restoring instance.
+
+If the checkpoint doesn't contain saved run options, PCSM uses built-in tuning defaults rather than the restoring instance's startup configuration.
+
+PCSM also restores a pending automatic pause at the end of initial sync. If the checkpoint already records the pause, recovery doesn't trigger it again. See [GET /status](api.md#get-status) to check whether the automatic pause is pending.
+
 The default timings are:
 
 | **Setting** | **Value** |
@@ -88,6 +94,8 @@ A member that does not send a heartbeat within the stale-member threshold is rem
 ## Set up high availability
 
 Run at least two PCSM instances on separate hosts, containers, or pods. Configure every instance with the same source and target clusters.
+
+Use hosts with the same specifications for all PCSM instances in the HA deployment. Make the same number of logical CPUs available to each instance so automatic worker counts stay consistent after failover.
 
 For example, run the following command on each host:
 
