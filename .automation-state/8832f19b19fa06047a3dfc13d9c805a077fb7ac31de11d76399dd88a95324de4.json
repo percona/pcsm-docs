@@ -1,1 +1,1 @@
-{"digest": "04c353a357b515260c37de7e352e215779d7e467c4fa11631374a4f96252a46a", "last_error": "Source set is too large; no silent truncation. Manual research required.", "lock": "automation/pcsm-lock-pcsm-232", "lock_sha": "368a9ce3fecdad887c4336029385900697970259", "run_id": "47206035293", "stages": {}, "status": "locking"}
+{"digest": "04c353a357b515260c37de7e352e215779d7e467c4fa11631374a4f96252a46a", "lock": "automation/pcsm-lock-pcsm-232", "lock_sha": "368a9ce3fecdad887c4336029385900697970259", "run_id": "47206035293", "stages": {}, "status": "running"}
