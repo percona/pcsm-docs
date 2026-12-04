@@ -118,6 +118,23 @@ def development_has_pull_requests(value):
     return 'pullrequest' in text.lower()
 
 
+def development_commit_count(value):
+    """Return Jira's linked Development commit count when its summary exposes one."""
+    if value is None:
+        return None
+    text = value if isinstance(value, str) else json.dumps(value)
+    patterns = (
+        r'repository.{0,2000}?"overall"\s*:\s*\{[^{}]*?"count"\s*:\s*"?([0-9]+)',
+        r'repository\s*=\s*\{[^{}]*?(?:stateCount|count)\s*=\s*([0-9]+)',
+        r'repository.{0,1200}?(?:stateCount|count)["\s:=]+["]?([0-9]+)',
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, flags=re.IGNORECASE | re.DOTALL)
+        if match:
+            return int(match.group(1))
+    return None
+
+
 
 def jira_development(path):
     """Read Jira's internal, read-only Development detail endpoint as a best-effort source."""
@@ -577,6 +594,7 @@ def collect_sources(info):
     development_summary = info['issue']['fields'].get('customfield_10000')
     development_reports_prs = development_has_pull_requests(development_summary)
     development_count = development_pull_request_count(development_summary)
+    development_commit_total = development_commit_count(development_summary)
     development_refs = set()
     development_lookup_complete = not development_reports_prs
     development_commits_evidence = []
@@ -596,7 +614,9 @@ def collect_sources(info):
                 pass
         try:
             development_commits_evidence = development_commits(info['issue']['id'])
-            development_commit_lookup_complete = True
+            development_commit_lookup_complete = (
+                development_commit_total is not None
+                and len(development_commits_evidence) == development_commit_total)
         except Blocked:
             development_commits_evidence = []
             development_commit_lookup_complete = False
@@ -650,9 +670,9 @@ def collect_sources(info):
                 'missing or unrelated PRs and confirm release applicability.')
         if not development_commit_lookup_complete:
             commit_question = (
-                'Jira reports commits in the Development panel, but the linked commit details could not be read. '
-                'Please review the commits associated with the implementation PRs for additional user-facing '
-                'behavior or release applicability before publication.')
+                f'Jira reports {development_commit_total if development_commit_total is not None else "an unknown number of"} '
+                f'Development commits, but automation read {len(development_commits_evidence)} linked commit records. '
+                'Please review all linked commits for additional user-facing behavior or release applicability before publication.')
             if development_pr_gap:
                 development_pr_gap += ' ' + commit_question
             else:
@@ -669,6 +689,8 @@ def collect_sources(info):
             'development_commits': development_commits_evidence,
             'development_pr_summary': {'reported_count': development_count,
                                        'resolved_count': resolved_pr_count,
+                                       'reported_commit_count': development_commit_total,
+                                       'resolved_commit_count': len(development_commits_evidence),
                                        'detail_lookup_complete': development_lookup_complete,
                                        'commit_lookup_complete': development_commit_lookup_complete},
             'development_pr_gap': development_pr_gap,
