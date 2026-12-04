@@ -28,7 +28,7 @@ class Evidence(unittest.TestCase):
                 'id': '123', 'body': comment_body, 'author': {'emailAddress': 'private@example.com'}}]), \
                 patch.object(w, 'jira', return_value=[{'object': {'url': url, 'title': 'private link metadata'}}]), \
                 patch.object(w, 'gh', return_value=pr), \
-                patch.object(w, 'gh_pages', side_effect=[[file], [], [], []]):
+                patch.object(w, 'gh_pages', side_effect=[[file], [], [], [], []]):
             result = w.collect_sources(info)
         self.assertEqual(result['jira'], {'key': 'PCSM-436', 'url': w.SITE + '/browse/PCSM-436',
             'summary': 'User-facing feature', 'description': description,
