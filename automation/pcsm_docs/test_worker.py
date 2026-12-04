@@ -370,7 +370,7 @@ class Publication(unittest.TestCase):
         }
         self.saved = {
             **self.created, 'draft': True,
-            'head': {'ref': 'automation/pcsm-461-' + w.digest('1.2.0')[:10]},
+            'head': {'ref': 'automation/pcsm-461-' + w.digest('1.2.0')[:10] + '-' + w.digest(event()['event_id'])[:10]},
             'base': {'ref': '1.2.0'},
         }
 
