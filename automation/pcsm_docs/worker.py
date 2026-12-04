@@ -357,7 +357,7 @@ def existing_pr(info):
         title = pr['title']
         title_markers = []
         while True:
-            marker = re.match(r'^\[(TEST|Automation|Doc)\]\s+', title, flags=re.IGNORECASE)
+            marker = re.match(r'^\[(TEST|Automation|Doc|Docs|Documentation)\]\s+', title, flags=re.IGNORECASE)
             if not marker:
                 break
             title_markers.append(marker.group(1).lower())
@@ -365,7 +365,8 @@ def existing_pr(info):
         documentation_marked = (
             'doc' in title_markers
             or AUTOMATION_PR_MARKER in (pr.get('body') or '')
-            or re.search(r'\b(?:docs?|documentation)\b', title, flags=re.IGNORECASE)
+            or 'docs' in title_markers
+            or 'documentation' in title_markers
         )
         if not documentation_marked:
             continue
