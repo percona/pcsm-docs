@@ -10,6 +10,8 @@ Check the following resources:
 * [known limitations](../limitations.md)
 * [supported operating systems :octicons-link-external-16:](https://www.percona.com/services/policies/percona-software-support-lifecycle#mongodb).
 
+Before installing PCSM on Ubuntu 26.04, check the supported operating systems list and confirm that the Percona APT repository provides a package for your Ubuntu release and architecture.
+
 Data migration is a resource-intensive task. Therefore, we recommend installing PCSM on the instance closest to the target to reduce the network lag as much as possible.s
 
 ## Procedure
