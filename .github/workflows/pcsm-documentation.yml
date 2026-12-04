@@ -21,6 +21,11 @@ on:
           - validate
           - test-pr
           - process
+      allow_multiple_prs:
+        description: Temporary test override to create a fresh draft PR when multiple documentation PRs match
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -114,6 +119,7 @@ jobs:
           PCSM_DOCS_TEST_ENABLED: ${{ vars.PCSM_DOCS_TEST_ENABLED }}
           PCSM_DOCS_TEST_ISSUE: ${{ vars.PCSM_DOCS_TEST_ISSUE }}
           PCSM_MODE: ${{ inputs.mode }}
+          PCSM_ALLOW_MULTIPLE_DOC_PRS: ${{ inputs.allow_multiple_prs }}
           PCSM_BOARD_FILTER_ID: ${{ vars.PCSM_BOARD_FILTER_ID }}
           PCSM_DOCS_MODEL: ${{ vars.PCSM_DOCS_MODEL }}
           JIRA_EMAIL: ${{ secrets.PCSM_JIRA_EMAIL }}

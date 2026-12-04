@@ -330,6 +330,21 @@ def gh_pages(path, source=False, source_repo=None):
     raise Blocked('Evidence requires more than 100 pages; manual review required.')
 
 
+def multiple_pr_override_enabled(test=False):
+    """Permit a one-run duplicate bypass only for an explicit process dispatch."""
+    return not test and os.environ.get('PCSM_ALLOW_MULTIPLE_DOC_PRS') == 'true'
+
+
+def documentation_branch(info, test, event):
+    """Use a run-specific branch when the temporary duplicate-PR override is active."""
+    head = 'automation/' + ('test-' if test else '') + info['issue']['key'].lower() + '-' + digest(info['release'])[:10]
+    if multiple_pr_override_enabled(test):
+        run_id = os.environ.get('GITHUB_RUN_ID') or digest(event.get('event_id', ''))[:10]
+        run_id = re.sub(r'[^A-Za-z0-9-]', '-', run_id)[:30]
+        head += '-run-' + run_id
+    return head
+
+
 def existing_pr(info, test=False):
     key = info['issue']['key']
     matches = []
@@ -347,6 +362,9 @@ def existing_pr(info, test=False):
             if test == ('<!-- pcsm-automation-test -->' in (pr.get('body') or '')):
                 matches.append(pr)
     if len(matches) > 1:
+        if multiple_pr_override_enabled(test):
+            job_summary('Multiple documentation PRs match this ticket and release. The explicit one-run override is creating a fresh draft PR; existing PRs are unchanged.')
+            return None
         raise Blocked('Multiple documentation PRs match this ticket and release; manual review required.')
     if matches:
         candidate = matches[0]
@@ -981,7 +999,7 @@ def publish(info, proposal, changes, test, state, event, source_prs=()):
         if (snapshot['head']['sha'], snapshot['base']['sha'], snapshot['state'], snapshot['merged']) != (
                 refreshed['head']['sha'], refreshed['base']['sha'], refreshed['state'], refreshed['merged']):
             raise Blocked('Implementation PR changed during drafting; review a fresh run.')
-    head = 'automation/' + ('test-' if test else '') + info['issue']['key'].lower() + '-' + digest(info['release'])[:10]
+    head = documentation_branch(info, test, event)
     state.data['head'] = head
     state.data['stages']['publication'] = 'starting'
     state.save()
