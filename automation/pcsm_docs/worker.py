@@ -626,7 +626,7 @@ def implementation_pr_changed(before, after):
     return changed
 
 
-def collect_sources(info):
+def collect_sources(info, tolerate_source_changes=False):
     key = info['issue']['key']
     summary = info['issue']['fields'].get('summary', '')
     documentation_only = bool(re.match(r'^\[Doc\]\s+', summary, flags=re.IGNORECASE))
@@ -668,6 +668,7 @@ def collect_sources(info):
     if not refs and not documentation_only and not development_reports_prs:
         raise Blocked('No implementation PR link was found in the ticket or Jira Development summary.')
     prs = []
+    source_changed_during_collection = False
     for repo, number in refs:
         pr = gh('pulls/' + number, source=True, source_repo=repo)
         files = gh_pages('pulls/' + number + '/files', source=True, source_repo=repo)
@@ -688,7 +689,10 @@ def collect_sources(info):
                     'inline_comments': without_bot_comments(gh_pages('pulls/' + number + '/comments', source=True, source_repo=repo))})
         refreshed = gh('pulls/' + number, source=True, source_repo=repo)
         if implementation_pr_changed(pr, refreshed):
-            raise ImplementationPRChanged('Implementation PR changed during evidence collection; refreshing source evidence.')
+            if tolerate_source_changes:
+                source_changed_during_collection = True
+            else:
+                raise ImplementationPRChanged('Implementation PR changed during evidence collection; refreshing source evidence.')
     resolved_pr_count = len(prs)
     development_pr_gap = None
     if development_reports_prs:
@@ -737,6 +741,7 @@ def collect_sources(info):
                                        'detail_lookup_complete': development_lookup_complete,
                                        'commit_lookup_complete': development_commit_lookup_complete},
             'development_pr_gap': development_pr_gap,
+            'source_changed_during_collection': source_changed_during_collection,
             'release': info['release'], 'docs_base': info['base']}
 
 
@@ -1168,6 +1173,14 @@ def acquire_ticket_lock(info, state, lock):
     return marker_sha
 
 
+def add_source_change_question(proposal):
+    question = ('An implementation PR changed while this draft was being prepared. '
+                'Please verify every documented behavior against the latest linked implementation PRs before publication.')
+    clarifications = proposal.setdefault('clarifications', [])
+    if question not in clarifications:
+        clarifications.append(question)
+
+
 def process(event, test=False):
     activation = 'PCSM_DOCS_TEST_ENABLED' if test else 'PCSM_DOCS_ENABLED'
     if required(activation) != 'true':
@@ -1213,26 +1226,45 @@ def process(event, test=False):
             state.save()
         if not pr:
             for refresh in range(SOURCE_REFRESH_LIMIT + 1):
+                phase = 'implementation research'
+                source_changed = False
                 try:
-                    phase = 'implementation research'
                     evidence = collect_sources(info)
-                    with tempfile.TemporaryDirectory(prefix='pcsm-docs-') as directory:
-                        phase = 'draft and documentation build'
-                        proposal, changes = draft_and_build(info, evidence, Path(directory))
-                        development_gap = evidence.get('development_pr_gap')
-                        if development_gap:
-                            questions = proposal.get('clarifications', [])
-                            if development_gap not in questions:
-                                proposal['clarifications'] = questions[:9] + [development_gap]
-                    phase = 'PR publication'
-                    pr = publish(info, proposal, changes, test, state, event, evidence['implementation_prs'])
-                    break
                 except ImplementationPRChanged as exc:
-                    if refresh == SOURCE_REFRESH_LIMIT:
-                        raise Blocked('Implementation PRs kept changing during drafting; no PR was published. Retry after the source PRs stabilize.') from None
-                    phase = 'implementation research'
-                    job_summary(str(exc) + ' Refreshing sources and regenerating the draft '
-                                + f'({refresh + 1}/{SOURCE_REFRESH_LIMIT} refreshes).')
+                    if refresh < SOURCE_REFRESH_LIMIT:
+                        job_summary(str(exc) + ' Refreshing sources and regenerating the draft '
+                                    + f'({refresh + 1}/{SOURCE_REFRESH_LIMIT} refreshes).')
+                        continue
+                    # Keep the event moving: take the latest complete evidence snapshot and flag it for human review.
+                    evidence = collect_sources(info, tolerate_source_changes=True)
+                    source_changed = True
+                source_changed = source_changed or evidence.get('source_changed_during_collection', False)
+                with tempfile.TemporaryDirectory(prefix='pcsm-docs-') as directory:
+                    phase = 'draft and documentation build'
+                    proposal, changes = draft_and_build(info, evidence, Path(directory))
+                    development_gap = evidence.get('development_pr_gap')
+                    if development_gap:
+                        questions = proposal.get('clarifications', [])
+                        if development_gap not in questions:
+                            proposal['clarifications'] = questions[:9] + [development_gap]
+                if source_changed:
+                    add_source_change_question(proposal)
+                    job_summary('Source PRs changed repeatedly. Publishing the best-effort draft with an explicit human-review question.')
+                phase = 'PR publication'
+                try:
+                    pr = publish(info, proposal, changes, test, state, event,
+                                 [] if source_changed else evidence['implementation_prs'])
+                except ImplementationPRChanged as exc:
+                    if refresh < SOURCE_REFRESH_LIMIT:
+                        phase = 'implementation research'
+                        job_summary(str(exc) + ' Refreshing sources and regenerating the draft '
+                                    + f'({refresh + 1}/{SOURCE_REFRESH_LIMIT} refreshes).')
+                        continue
+                    # Publication is a draft for human review; do not drop the event over source churn.
+                    add_source_change_question(proposal)
+                    job_summary('Source PRs changed again at publication. Publishing the draft with an explicit human-review question.')
+                    pr = publish(info, proposal, changes, test, state, event, [])
+                break
         phase = 'eligibility recheck'
         current = verify(event)
         if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):
