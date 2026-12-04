@@ -19,7 +19,7 @@ on:
         options:
           - validate
           - process
-,
+
 permissions:
   contents: read
 
