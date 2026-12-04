@@ -335,28 +335,19 @@ def gh_pages(path, source=False, source_repo=None):
     raise Blocked('Evidence requires more than 100 pages; manual review required.')
 
 
-def multiple_pr_override_enabled(test=False):
-    """Permit a duplicate bypass only for an explicit controlled-test dispatch."""
-    return test and os.environ.get('PCSM_ALLOW_MULTIPLE_DOC_PRS') == 'true'
+def documentation_branch(info, event):
+    """Create a deterministic, event-specific branch for each new documentation PR."""
+    event_id = digest(event.get('event_id', ''))[:10]
+    return ('automation/' + info['issue']['key'].lower() + '-'
+            + digest(info['release'])[:10] + '-' + event_id)
 
 
-def documentation_branch(info, test, event):
-    """Use a run-specific branch when the temporary duplicate-PR override is active."""
-    head = 'automation/' + ('test-' if test else '') + info['issue']['key'].lower() + '-' + digest(info['release'])[:10]
-    if multiple_pr_override_enabled(test):
-        run_id = os.environ.get('GITHUB_RUN_ID') or digest(event.get('event_id', ''))[:10]
-        run_id = re.sub(r'[^A-Za-z0-9-]', '-', run_id)[:30]
-        head += '-run-' + run_id
-    return head
-
-
-def existing_pr(info, test=False):
+def existing_pr(info):
+    """Return the newest unmerged documentation PR; merged PRs do not block a new one."""
     key = info['issue']['key']
     matches = []
     for pr in gh_pages('pulls?state=all'):
-        # A ticket mentioned only as related evidence does not own the PR.
         title = pr['title']
-        # Accept current and legacy title markers so reruns find existing PRs.
         while True:
             unprefixed = re.sub(r'^\[(?:TEST|Automation|Doc)\]\s+', '', title,
                                 count=1, flags=re.IGNORECASE)
@@ -364,28 +355,19 @@ def existing_pr(info, test=False):
                 break
             title = unprefixed
         if pr['base']['ref'] == info['base'] and re.match(re.escape(key) + r'(?=[:\s]|$)', title):
-            if test == ('<!-- pcsm-automation-test -->' in (pr.get('body') or '')):
-                matches.append(pr)
-    if len(matches) > 1:
-        if multiple_pr_override_enabled(test):
-            job_summary('Multiple documentation PRs match this ticket and release. The explicit one-run override is creating a fresh draft PR; existing PRs are unchanged.')
-            return None
-        raise Blocked('Multiple documentation PRs match this ticket and release; manual review required.')
-    if matches:
-        candidate = matches[0]
-        if (candidate.get('user', {}).get('login') != gh_actor()
-                or AUTOMATION_PR_MARKER not in (candidate.get('body') or '')):
-            raise Blocked('Matching PR is not verified as automation-owned; manual review required.')
-        if candidate['state'] == 'closed' and not candidate.get('merged_at'):
-            raise Blocked('Matching documentation PR is closed without merge; manual review required.')
-        return candidate
-    return None
+            matches.append(pr)
+    unmerged = [pr for pr in matches if not pr.get('merged_at')]
+    if not unmerged:
+        return None
+    # Prefer an open PR over a closed, unmerged PR, then the most recently updated.
+    return max(unmerged, key=lambda pr: (pr.get('state') == 'open', pr.get('updated_at', '')))
 
 
 class State:
     """Public branch contains only opaque IDs, outcome flags, and public PR URLs."""
-    def __init__(self, event, test):
-        self.key = digest({'id': event['event_id'], 'test': test})
+    def __init__(self, event):
+        # Preserve the existing production checkpoint key after removing test mode.
+        self.key = digest({'id': event['event_id'], 'test': False})
         self.path = '.automation-state/' + self.key + '.json'
         self.blob_sha = None
         self.data = {'digest': digest(event), 'status': 'new', 'stages': {}}
@@ -497,6 +479,8 @@ def notify(state, info, pr, outcome):
                  + '\n'.join('- ' + question.strip() for question in clarifications))
     if outcome == 'blocked':
         body += '\n\nExisting work is preserved. Inspect the workflow run before retrying.'
+    if outcome == 'documentation PR already exists':
+        body += '\n\nA documentation PR for this ticket and release is already unmerged. No duplicate PR was created; please continue review on this PR.'
     run_url = workflow_run_url()
     if run_url:
         body += f'\n\n[Workflow run]({run_url})'
@@ -1020,12 +1004,12 @@ def draft_and_build(info, evidence, root):
     return reviewed, changes
 
 
-def publish(info, proposal, changes, test, state, event, source_prs=()):
+def publish(info, proposal, changes, state, event, source_prs=()):
     # Recheck current eligibility immediately before external publication.
     current = verify(event)
     if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):
         raise Blocked('Eligibility or base changed during drafting; review a fresh run.')
-    prior = existing_pr(info, test)
+    prior = existing_pr(info)
     if prior:
         return prior
     for source in source_prs:
@@ -1036,7 +1020,7 @@ def publish(info, proposal, changes, test, state, event, source_prs=()):
             refreshed = gh('pulls/' + str(snapshot['number']), source=True)
         if implementation_pr_changed(snapshot, refreshed):
             raise ImplementationPRChanged('Implementation PR changed during drafting; refreshing source evidence.')
-    head = documentation_branch(info, test, event)
+    head = documentation_branch(info, event)
     state.data['head'] = head
     state.data['stages']['publication'] = 'starting'
     state.save()
@@ -1050,17 +1034,15 @@ def publish(info, proposal, changes, test, state, event, source_prs=()):
     claims = '\n'.join('| ' + ' | '.join(str(c[k]).replace('|', '\\|').replace('\n', ' ') for k in ['claim', 'source', 'locator']) + ' |'
                        for c in proposal['claims'])
     marker = AUTOMATION_PR_MARKER + '\n'
-    if test:
-        marker += '<!-- pcsm-automation-test -->\n**Controlled IT test. Do not merge.**\n\n'
     body = (marker + proposal['summary'] + '\n\nJira: ' + SITE + '/browse/' + info['issue']['key']
             + '\n\n### Claim-to-source map\n\n| Claim | Source | Locator |\n| --- | --- | --- |\n' + claims)
     clarifications = proposal.get('clarifications', [])
     if clarifications:
         body += ('\n\n### Needs SME input before publication\n\n'
                  + '\n'.join('- ' + question.strip() for question in clarifications))
-    title_prefix = ('[TEST] ' if test else '') + '[Automation] [Doc] '
+    title = '[Automation] [Doc] ' + info['issue']['key'] + ': feature documentation'
     pr = gh('pulls', 'POST', {'head': head, 'base': info['base'], 'draft': True,
-                              'title': title_prefix + info['issue']['key'] + ': feature documentation', 'body': body})
+                              'title': title, 'body': body})
     saved = gh('pulls/' + str(pr['number']))
     if not saved['draft'] or saved['head']['ref'] != head or saved['base']['ref'] != info['base']:
         raise Blocked('PR read-back did not match expected draft/head/base.')
@@ -1073,12 +1055,12 @@ def publish(info, proposal, changes, test, state, event, source_prs=()):
     return saved
 
 
-def followups(info, pr, state, test):
+def followups(info, pr, state):
     links = jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink")
     if not any(link.get('object', {}).get('url') == pr['html_url'] for link in links):
         jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink", 'POST', {
             'globalId': 'pcsm-docs-pr:' + str(pr['number']),
-            'object': {'url': pr['html_url'], 'title': ('TEST: ' if test else '') + 'Documentation draft PR'}})
+            'object': {'url': pr['html_url'], 'title': 'Documentation draft PR'}})
     verified = jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink")
     if not any(link.get('object', {}).get('url') == pr['html_url'] for link in verified):
         raise Blocked('Jira backlink was not verified.')
@@ -1186,19 +1168,14 @@ def add_source_change_question(proposal):
         clarifications.append(question)
 
 
-def process(event, test=False):
-    activation = 'PCSM_DOCS_TEST_ENABLED' if test else 'PCSM_DOCS_ENABLED'
-    if required(activation) != 'true':
+def process(event):
+    if required('PCSM_DOCS_ENABLED') != 'true':
         raise Blocked('Processing is disabled.')
     validate_event(event)
-    if test:
-        test_issue = required('PCSM_DOCS_TEST_ISSUE')
-        if not re.fullmatch(r'PCSM-[1-9][0-9]*', test_issue) or event['issue_key'] != test_issue:
-            raise Blocked('Test-PR mode is restricted to the configured PCSM_DOCS_TEST_ISSUE.')
     for name in ('OPENAI_API_KEY', 'PCSM_DOCS_MODEL'):
         required(name)
     ensure_state_branch()
-    state = State(event, test)
+    state = State(event)
     lock = 'automation/pcsm-lock-' + event['issue_key'].lower()
     if state.data['status'] == 'completed':
         expected_sha = state.data.get('lock_sha')
@@ -1225,10 +1202,12 @@ def process(event, test=False):
         state.save()
         job_summary('Documentation processing started. Outcomes appear here and on the verified documentation PR.')
         phase = 'PR lookup'
-        pr = existing_pr(info, test)
+        pr = existing_pr(info)
+        existing_unmerged_pr = pr is not None
         if pr:
             state.data['pr_url'] = pr['html_url']
             state.save()
+            job_summary('Documentation PR already exists: ' + pr['html_url'] + '. No duplicate was created.')
         if not pr:
             for refresh in range(SOURCE_REFRESH_LIMIT + 1):
                 phase = 'implementation research'
@@ -1257,7 +1236,7 @@ def process(event, test=False):
                     job_summary('Source PRs changed repeatedly. Publishing the best-effort draft with an explicit human-review question.')
                 phase = 'PR publication'
                 try:
-                    pr = publish(info, proposal, changes, test, state, event,
+                    pr = publish(info, proposal, changes, state, event,
                                  [] if source_changed else evidence['implementation_prs'])
                 except ImplementationPRChanged as exc:
                     if refresh < SOURCE_REFRESH_LIMIT:
@@ -1268,7 +1247,7 @@ def process(event, test=False):
                     # Publication is a draft for human review; do not drop the event over source churn.
                     add_source_change_question(proposal)
                     job_summary('Source PRs changed again at publication. Publishing the draft with an explicit human-review question.')
-                    pr = publish(info, proposal, changes, test, state, event, [])
+                    pr = publish(info, proposal, changes, state, event, [])
                 break
         phase = 'eligibility recheck'
         current = verify(event)
@@ -1277,9 +1256,9 @@ def process(event, test=False):
         state.data['pr_url'] = pr['html_url']
         state.save()
         phase = 'Jira backlink'
-        followups(info, pr, state, test)
+        followups(info, pr, state)
         phase = 'PR outcome comment'
-        notify(state, info, pr, 'draft ready for human review')
+        notify(state, info, pr, 'documentation PR already exists' if existing_unmerged_pr else 'draft ready for human review')
         phase = 'final checkpoint'
         state.data['status'] = 'completed'
         try:
@@ -1333,8 +1312,8 @@ if __name__ == '__main__':
         if mode == 'validate':
             info = verify(EVENT)
             print('Validated event, Jira history, board, Needs Doc, Fix version and documentation branch. No writes performed.')
-        elif mode in ('process', 'test-pr'):
-            result = process(EVENT, test=mode == 'test-pr')
+        elif mode == 'process':
+            result = process(EVENT)
             print(json.dumps({k: result[k] for k in ('status', 'pr_url', 'stages') if k in result}))
         else:
             raise Blocked('Unknown mode.')
