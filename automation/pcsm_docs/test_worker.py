@@ -221,7 +221,7 @@ class Guards(unittest.TestCase):
         saved = {'sha': 'blob-old', 'content': base64.b64encode(json.dumps(prior).encode()).decode()}
         with patch.object(w, 'gh', side_effect=[
                 saved, w.ApiError(409), saved, {'content': {'sha': 'blob-new'}}]) as github:
-            state = w.State(event(), True)
+            state = w.State(event())
             state.data['status'] = 'running'
             state.save()
         self.assertEqual(state.blob_sha, 'blob-new')
@@ -236,7 +236,7 @@ class Guards(unittest.TestCase):
         saved = {'sha': 'blob-old', 'content': base64.b64encode(json.dumps(prior).encode()).decode()}
         concurrent = {'sha': 'blob-other', 'content': base64.b64encode(json.dumps(changed).encode()).decode()}
         with patch.object(w, 'gh', side_effect=[saved, w.ApiError(409), concurrent]) as github:
-            state = w.State(event(), True)
+            state = w.State(event())
             state.data['status'] = 'running'
             with self.assertRaisesRegex(w.Blocked, 'changed concurrently'):
                 state.save()
@@ -252,7 +252,7 @@ class Guards(unittest.TestCase):
             if attempt < w.STATE_SAVE_ATTEMPTS - 1:
                 actions.append(saved)
         with patch.object(w, 'gh', side_effect=actions) as github:
-            state = w.State(event(), True)
+            state = w.State(event())
             state.data['status'] = 'running'
             with self.assertRaises(w.ApiError):
                 state.save()
