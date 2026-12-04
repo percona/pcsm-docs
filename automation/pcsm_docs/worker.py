@@ -366,7 +366,7 @@ def existing_pr(info):
 class State:
     """Public branch contains only opaque IDs, outcome flags, and public PR URLs."""
     def __init__(self, event):
-        # Preserve the existing production checkpoint key after removing test mode.
+        # Preserve the existing production checkpoint key.
         self.key = digest({'id': event['event_id'], 'test': False})
         self.path = '.automation-state/' + self.key + '.json'
         self.blob_sha = None
