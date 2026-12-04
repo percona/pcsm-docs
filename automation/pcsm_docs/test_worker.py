@@ -614,10 +614,10 @@ class Notifications(unittest.TestCase):
                     followups.assert_called_once()
                     self.assertEqual(draft.call_count, 0 if reuse else 1)
                     expected_outcome = 'documentation PR already exists' if reuse else 'draft ready for human review'
+                    notify.assert_called_once()
                     self.assertEqual(notify.call_args.args[3], expected_outcome)
-                    self.assertEqual(len(self.writes), 1)
                     w.process(event())
-                    self.assertEqual(len(self.writes), 1)
+                    notify.assert_called_once()
                     self.assertEqual(draft.call_count, 0 if reuse else 1)
 
     def test_failure_before_pr_uses_summary_without_comment(self):
