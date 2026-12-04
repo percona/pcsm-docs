@@ -336,8 +336,8 @@ def gh_pages(path, source=False, source_repo=None):
 
 
 def multiple_pr_override_enabled(test=False):
-    """Permit a one-run duplicate bypass only for an explicit process dispatch."""
-    return not test and os.environ.get('PCSM_ALLOW_MULTIPLE_DOC_PRS') == 'true'
+    """Permit a duplicate bypass only for an explicit controlled-test dispatch."""
+    return test and os.environ.get('PCSM_ALLOW_MULTIPLE_DOC_PRS') == 'true'
 
 
 def documentation_branch(info, test, event):
