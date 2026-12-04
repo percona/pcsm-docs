@@ -175,6 +175,8 @@ A retryable event releases its recorded lock before acquiring another; it preser
 Deterministic checkpoint writes reconcile shared-branch conflicts with bounded retries.
 They do not retry PR or comment creation.
 
+The existing-PR check searches only `percona/pcsm-docs`. Implementation PRs in `percona/percona-clustersync-mongodb` are collected as evidence and are not candidates for reuse.
+
 The existing-PR check requires the ticket key at the start of the PR title, after any legacy `[TEST]`, `[Automation]`, or `[Doc]` prefix. A ticket mentioned only in the PR description does not establish a match. Only PRs targeting the exact Fix version branch count, and a candidate must have a documentation title marker such as `[Automation] [Doc]`, `[Doc]`, `[Docs]`, or `[Documentation]` (including the legacy `[TEST]` prefix), or the automation marker in its body. A generic occurrence of `docs` in an otherwise unrelated title is not enough. To exclude a false-positive candidate, apply the `pcsm-docs-ignore-existing` label; the worker skips it and continues matching. Remove the label to make it eligible again. Merged PRs are history only and do not block a new PR. Any unmerged eligible match is reused with an explanatory comment, including closed, unmerged PRs.
 
 An interrupted attempt with publication or other external writes in progress keeps its lock.
