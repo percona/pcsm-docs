@@ -13,20 +13,13 @@ on:
         default: '{}'
         type: string
       mode:
-        description: Self-test, validate Jira, controlled test PR, or process
+        description: Validate Jira or process a documentation event
         type: choice
         default: validate
         options:
-          - self-test
           - validate
-          - test-pr
           - process
-      allow_multiple_prs:
-        description: Temporary test override to create a fresh draft PR when multiple documentation PRs match
-        required: false
-        default: false
-        type: boolean
-
+,
 permissions:
   contents: read
 
@@ -59,7 +52,6 @@ jobs:
       - name: Test event and publication guards
         run: python -m unittest discover -s automation/pcsm_docs -p 'test_*.py'
       - name: Verify event against Jira and the release branch
-        if: inputs.mode != 'self-test'
         env:
           PCSM_EVENT_JSON: ${{ inputs.event_json }}
           JIRA_EMAIL: ${{ secrets.PCSM_JIRA_EMAIL }}
@@ -70,7 +62,7 @@ jobs:
 
   process:
     needs: validate
-    if: inputs.mode == 'process' || inputs.mode == 'test-pr'
+    if: inputs.mode == 'process'
     # One writer per ticket, including replay cleanup, across test and production.
     # Ref reads and deletes are separate API calls, so they need this serialization.
     concurrency:
@@ -82,12 +74,7 @@ jobs:
       - name: Require explicit activation
         env:
           ENABLED: ${{ vars.PCSM_DOCS_ENABLED }}
-          TEST_ENABLED: ${{ vars.PCSM_DOCS_TEST_ENABLED }}
-          MODE: ${{ inputs.mode }}
         run: |
-          if [ "$MODE" = test-pr ]; then
-            ENABLED="$TEST_ENABLED"
-          fi
           if [ "$ENABLED" != true ]; then
             echo 'Processing is disabled. Configure and verify service credentials before activation.'
             exit 1
@@ -116,10 +103,7 @@ jobs:
         env:
           PCSM_EVENT_JSON: ${{ inputs.event_json }}
           PCSM_DOCS_ENABLED: ${{ vars.PCSM_DOCS_ENABLED }}
-          PCSM_DOCS_TEST_ENABLED: ${{ vars.PCSM_DOCS_TEST_ENABLED }}
-          PCSM_DOCS_TEST_ISSUE: ${{ vars.PCSM_DOCS_TEST_ISSUE }}
           PCSM_MODE: ${{ inputs.mode }}
-          PCSM_ALLOW_MULTIPLE_DOC_PRS: ${{ inputs.allow_multiple_prs }}
           PCSM_BOARD_FILTER_ID: ${{ vars.PCSM_BOARD_FILTER_ID }}
           PCSM_DOCS_MODEL: ${{ vars.PCSM_DOCS_MODEL }}
           JIRA_EMAIL: ${{ secrets.PCSM_JIRA_EMAIL }}
