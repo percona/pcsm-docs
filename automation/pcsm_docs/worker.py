@@ -371,7 +371,7 @@ def existing_pr(info):
         if not documentation_marked:
             continue
         while True:
-            unprefixed = re.sub(r'^\[(?:TEST|Automation|Doc)\]\s+', '', title,
+            unprefixed = re.sub(r'^\[(?:TEST|Automation|Doc|Docs|Documentation)\]\s+', '', title,
                                 count=1, flags=re.IGNORECASE)
             if unprefixed == title:
                 break
