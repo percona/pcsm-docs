@@ -78,7 +78,7 @@ class Guards(unittest.TestCase):
         with patch.object(w, 'verify', return_value={**info, 'release': '1.3.0', 'base': '1.3.0'}), \
                 patch.object(w, 'gh') as github:
             with self.assertRaises(w.Blocked):
-                w.publish(info, {}, {}, True, None, event(), [])
+                w.publish(info, {}, {}, None, event(), [])
             github.assert_not_called()
 
     def test_wrong_board_needs_doc_and_stale_history(self):
@@ -134,14 +134,6 @@ class Guards(unittest.TestCase):
         with self.assertRaises(w.Blocked):
             w.validate_event(e)
 
-    def test_non_configured_test_ticket_cannot_write(self):
-        e = event()
-        e['issue_key'] = 'PCSM-437'
-        with patch.dict(os.environ, {'PCSM_DOCS_TEST_ENABLED': 'true', 'PCSM_DOCS_TEST_ISSUE': 'PCSM-436'}), patch.object(w, 'gh') as github:
-            with self.assertRaises(w.Blocked):
-                w.process(e, test=True)
-            github.assert_not_called()
-
     def test_disabled_processing_cannot_write(self):
         with patch.dict(os.environ, {'PCSM_DOCS_ENABLED': 'false'}), patch.object(w, 'gh') as github:
             with self.assertRaises(w.Blocked):
@@ -189,7 +181,7 @@ class Guards(unittest.TestCase):
         info = {'release': '1.2.0', 'base': '1.2.0', 'sha': 'old'}
         with patch.object(w, 'verify', return_value={**info, 'sha': 'new'}), patch.object(w, 'gh') as github:
             with self.assertRaises(w.Blocked):
-                w.publish(info, {}, {}, True, None, event(), [])
+                w.publish(info, {}, {}, None, event(), [])
             github.assert_not_called()
 
     def test_publication_rechecks_source_prs_before_writes(self):
@@ -210,7 +202,7 @@ class Guards(unittest.TestCase):
                         patch.object(w, 'existing_pr', return_value=None), \
                         patch.object(w, 'gh', return_value=refreshed) as github:
                     with self.assertRaisesRegex(w.Blocked, 'Implementation PR changed during drafting'):
-                        w.publish(info, {}, {}, True, None, event(), [snapshot])
+                        w.publish(info, {}, {}, None, event(), [snapshot])
                     github.assert_called_once_with('pulls/302', source=True)
 
     def test_same_id_different_payload_rejected(self):
@@ -221,7 +213,7 @@ class Guards(unittest.TestCase):
         changed['transition']['from_name'] = 'Changed'
         with patch.object(w, 'gh', return_value=saved):
             with self.assertRaises(w.Blocked):
-                w.State(changed, True)
+                w.State(changed)
 
     def test_state_save_reconciles_bounded_branch_conflicts(self):
         import base64
@@ -229,7 +221,7 @@ class Guards(unittest.TestCase):
         saved = {'sha': 'blob-old', 'content': base64.b64encode(json.dumps(prior).encode()).decode()}
         with patch.object(w, 'gh', side_effect=[
                 saved, w.ApiError(409), saved, {'content': {'sha': 'blob-new'}}]) as github:
-            state = w.State(event(), True)
+            state = w.State(event())
             state.data['status'] = 'running'
             state.save()
         self.assertEqual(state.blob_sha, 'blob-new')
@@ -244,7 +236,7 @@ class Guards(unittest.TestCase):
         saved = {'sha': 'blob-old', 'content': base64.b64encode(json.dumps(prior).encode()).decode()}
         concurrent = {'sha': 'blob-other', 'content': base64.b64encode(json.dumps(changed).encode()).decode()}
         with patch.object(w, 'gh', side_effect=[saved, w.ApiError(409), concurrent]) as github:
-            state = w.State(event(), True)
+            state = w.State(event())
             state.data['status'] = 'running'
             with self.assertRaisesRegex(w.Blocked, 'changed concurrently'):
                 state.save()
@@ -260,7 +252,7 @@ class Guards(unittest.TestCase):
             if attempt < w.STATE_SAVE_ATTEMPTS - 1:
                 actions.append(saved)
         with patch.object(w, 'gh', side_effect=actions) as github:
-            state = w.State(event(), True)
+            state = w.State(event())
             state.data['status'] = 'running'
             with self.assertRaises(w.ApiError):
                 state.save()
@@ -289,31 +281,45 @@ class Guards(unittest.TestCase):
         self.assertEqual(attempts, ['running', 'blocked'])
         notify.assert_not_called()
 
-    def test_all_pr_states_and_test_reuse(self):
-        normal = {'title': 'PCSM-436: docs', 'body': w.AUTOMATION_PR_MARKER,
-                  'base': {'ref': '1.2.0'}, 'state': 'open', 'user': {'login': 'pcsm-docs[bot]'}}
-        test = copy.deepcopy(normal)
-        test['body'] += '\n<!-- pcsm-automation-test -->'
-        with patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
-                patch.object(w, 'gh_pages', return_value=[normal, test]) as pages:
-            info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
-            self.assertIs(w.existing_pr(info), normal)
-            self.assertIs(w.existing_pr(info, True), test)
-            self.assertEqual(pages.call_args.args[0], 'pulls?state=all')
-
-    def test_existing_pr_matches_doc_title_prefixes(self):
+    def test_unmerged_pr_is_reused_and_merged_pr_does_not_block(self):
         info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
-        for title, test in (('[Doc] PCSM-436: docs', False),
-                            ('[TEST] [Doc] PCSM-436: docs', True)):
-            body = w.AUTOMATION_PR_MARKER
-            if test:
-                body += '\n<!-- pcsm-automation-test -->'
-            pr = {'title': title, 'body': body, 'base': {'ref': '1.2.0'},
-                  'state': 'open', 'user': {'login': 'pcsm-docs[bot]'}}
-            with self.subTest(title=title), \
-                    patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
-                    patch.object(w, 'gh_pages', return_value=[pr]):
-                self.assertIs(w.existing_pr(info, test), pr)
+        open_pr = {'title': '[Doc] PCSM-436: docs', 'base': {'ref': '1.2.0'},
+                   'state': 'open', 'updated_at': '2026-12-04T10:00:00Z'}
+        closed_pr = {'title': '[Automation] [Doc] PCSM-436: docs', 'base': {'ref': '1.2.0'},
+                     'state': 'closed', 'updated_at': '2026-12-03T10:00:00Z'}
+        with patch.object(w, 'gh_pages', return_value=[closed_pr, open_pr]):
+            self.assertIs(w.existing_pr(info), open_pr)
+        merged_pr = dict(open_pr, state='closed', merged_at='2026-12-04T11:00:00Z')
+        with patch.object(w, 'gh_pages', return_value=[merged_pr]):
+            self.assertIsNone(w.existing_pr(info))
+
+    def test_existing_pr_matches_legacy_title_prefixes(self):
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        for title in (
+                '[Doc] PCSM-436: docs',
+                '[TEST] [Doc] PCSM-436: docs',
+                '[Automation] [Doc] PCSM-436: docs',
+                '[Docs] PCSM-436: docs',
+                '[Documentation] PCSM-436: docs',
+                '[TEST] [Automation] [Documentation] PCSM-436: docs',
+        ):
+            pr = {'title': title, 'base': {'ref': '1.2.0'}, 'state': 'open'}
+            with self.subTest(title=title), patch.object(w, 'gh_pages', return_value=[pr]):
+                self.assertIs(w.existing_pr(info), pr)
+
+    def test_unmarked_ticket_titles_are_not_documentation_matches(self):
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        for title in ('PCSM-436: docs', 'PCSM-436: unrelated change'):
+            pr = {'title': title, 'base': {'ref': '1.2.0'}, 'state': 'open'}
+            with self.subTest(title=title), patch.object(w, 'gh_pages', return_value=[pr]):
+                self.assertIsNone(w.existing_pr(info))
+
+    def test_automation_body_marker_identifies_documentation_match(self):
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        pr = {'title': 'PCSM-436: feature', 'body': w.AUTOMATION_PR_MARKER,
+              'base': {'ref': '1.2.0'}, 'state': 'open'}
+        with patch.object(w, 'gh_pages', return_value=[pr]):
+            self.assertIs(w.existing_pr(info), pr)
 
     def test_build_environment_excludes_secrets(self):
         with patch.dict(os.environ, {'GH_TOKEN': 'secret', 'OPENAI_API_KEY': 'secret', 'JIRA_API_TOKEN': 'secret'}):
@@ -384,7 +390,7 @@ class Publication(unittest.TestCase):
         }
         self.saved = {
             **self.created, 'draft': True,
-            'head': {'ref': 'automation/pcsm-461-' + w.digest('1.2.0')[:10]},
+            'head': {'ref': 'automation/pcsm-461-' + w.digest('1.2.0')[:10] + '-' + w.digest(event()['event_id'])[:10]},
             'base': {'ref': '1.2.0'},
         }
 
@@ -409,7 +415,7 @@ class Publication(unittest.TestCase):
                 patch.object(w, 'existing_pr', return_value=None), \
                 patch.object(w, 'gh', side_effect=self.github), \
                 patch.object(w, 'gh_pages', return_value=files or [{'filename': 'docs/restart.md'}]):
-            return w.publish(self.info, self.proposal, self.changes, False,
+            return w.publish(self.info, self.proposal, self.changes,
                              self.state, event(), [])
 
     def test_creates_and_verifies_draft_pr(self):
@@ -458,7 +464,7 @@ class Publication(unittest.TestCase):
                 patch.object(w, 'existing_pr', return_value=None), \
                 patch.object(w, 'gh', side_effect=conflict):
             with self.assertRaises(w.ApiError):
-                w.publish(self.info, self.proposal, self.changes, False,
+                w.publish(self.info, self.proposal, self.changes,
                           self.state, event(), [])
         self.assertFalse(any(call[:2] == ('pulls', 'POST') for call in self.calls))
         self.assertNotEqual(self.state.data['stages']['publication'], 'verified')
@@ -474,7 +480,7 @@ class Publication(unittest.TestCase):
                 patch.object(w, 'existing_pr', return_value=None), \
                 patch.object(w, 'gh', side_effect=reject_create):
             with self.assertRaises(w.ApiError):
-                w.publish(self.info, self.proposal, self.changes, False,
+                w.publish(self.info, self.proposal, self.changes,
                           self.state, event(), [])
         self.assertNotIn('pr_url', self.state.data)
         self.assertNotEqual(self.state.data['stages']['publication'], 'verified')
@@ -621,14 +627,17 @@ class Notifications(unittest.TestCase):
                         patch.object(w, 'collect_sources', return_value={'implementation_prs': []}), \
                         patch.object(w, 'draft_and_build', return_value=({}, {})) as draft, \
                         patch.object(w, 'publish', return_value=self.pr), \
-                        patch.object(w, 'followups') as followups:
+                        patch.object(w, 'followups') as followups, \
+                        patch.object(w, 'notify') as notify:
                     result = w.process(event())
                     self.assertEqual(result['status'], 'completed')
                     followups.assert_called_once()
                     self.assertEqual(draft.call_count, 0 if reuse else 1)
-                    self.assertEqual(len(self.writes), 1)
+                    expected_outcome = 'documentation PR already exists' if reuse else 'draft ready for human review'
+                    notify.assert_called_once()
+                    self.assertEqual(notify.call_args.args[3], expected_outcome)
                     w.process(event())
-                    self.assertEqual(len(self.writes), 1)
+                    notify.assert_called_once()
                     self.assertEqual(draft.call_count, 0 if reuse else 1)
 
     def test_failure_before_pr_uses_summary_without_comment(self):
@@ -659,20 +668,6 @@ class Notifications(unittest.TestCase):
                 w.process(event())
             followups.assert_not_called()
 
-    def test_configured_test_ticket_accepts_future_ticket(self):
-        e = event()
-        e['issue_key'] = 'PCSM-999'
-        info = {**self.info, 'issue': {'key': e['issue_key']}}
-        env = {'PCSM_DOCS_TEST_ENABLED': 'true', 'PCSM_DOCS_TEST_ISSUE': e['issue_key'],
-               'PCSM_DOCS_MODEL': 'model', 'OPENAI_API_KEY': 'key'}
-        with patch.dict(os.environ, env, clear=True), \
-                patch.object(w, 'ensure_state_branch'), patch.object(w, 'State', return_value=self.state), \
-                patch.object(w, 'verify', return_value=info), patch.object(w, 'gh'), \
-                patch.object(w, 'existing_pr', return_value=self.pr), patch.object(w, 'followups'), \
-                patch.object(w, 'notify'):
-            self.assertEqual(w.process(e, test=True)['status'], 'completed')
-
-
 class EvidenceAndMatching(unittest.TestCase):
     def test_related_ticket_in_body_does_not_match(self):
         pr = {'title': 'PCSM-111: docs', 'body': 'Related: PCSM-436', 'base': {'ref': '1.2.0'}, 'state': 'open'}
@@ -680,31 +675,50 @@ class EvidenceAndMatching(unittest.TestCase):
         with patch.object(w, 'gh_pages', return_value=[pr]):
             self.assertIsNone(w.existing_pr(info))
 
-    def test_closed_unmerged_and_ambiguous_matches_block(self):
-        pr = {'title': 'PCSM-436: docs', 'body': w.AUTOMATION_PR_MARKER,
-              'base': {'ref': '1.2.0'}, 'state': 'closed', 'user': {'login': 'pcsm-docs[bot]'}}
+    def test_false_positive_label_skips_candidate_and_uses_next_match(self):
         info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
-        with patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
-                patch.object(w, 'gh_pages', return_value=[pr]):
-            with self.assertRaisesRegex(w.Blocked, 'closed without merge'):
-                w.existing_pr(info)
-            pr['merged_at'] = '2026-11-26T00:00:00Z'
-            self.assertIs(w.existing_pr(info), pr)
-        with patch.object(w, 'gh_actor', return_value='pcsm-docs[bot]'), \
-                patch.object(w, 'gh_pages', return_value=[pr, dict(pr)]):
-            with self.assertRaisesRegex(w.Blocked, 'Multiple documentation PRs'):
-                w.existing_pr(info)
-        with patch.dict(os.environ, {'PCSM_ALLOW_MULTIPLE_DOC_PRS': 'true'}), \
-                patch.object(w, 'gh_pages', return_value=[pr, dict(pr)]):
+        ignored = {'title': '[Doc] PCSM-436: false positive',
+                   'labels': [{'name': w.IGNORE_EXISTING_PR_LABEL}],
+                   'base': {'ref': '1.2.0'}, 'state': 'open'}
+        valid = {'title': '[Automation] [Doc] PCSM-436: feature documentation',
+                 'base': {'ref': '1.2.0'}, 'state': 'open'}
+        with patch.object(w, 'gh_pages', return_value=[ignored, valid]):
+            self.assertIs(w.existing_pr(info), valid)
+        with patch.object(w, 'gh_pages', return_value=[ignored]):
             self.assertIsNone(w.existing_pr(info))
 
-    def test_multiple_pr_override_uses_run_specific_branch(self):
+    def test_existing_pr_requires_exact_ticket_and_release_branch(self):
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        wrong_ticket = {'title': '[Doc] PCSM-4360: docs',
+                        'base': {'ref': '1.2.0'}, 'state': 'open'}
+        wrong_release = {'title': '[Doc] PCSM-436: docs',
+                         'base': {'ref': 'main'}, 'state': 'open'}
+        for pr in (wrong_ticket, wrong_release):
+            with self.subTest(pr=pr), patch.object(w, 'gh_pages', return_value=[pr]):
+                self.assertIsNone(w.existing_pr(info))
+
+    def test_existing_pr_lookup_stays_in_documentation_repository(self):
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        with patch.object(w, 'gh_pages', return_value=[]) as pages:
+            self.assertIsNone(w.existing_pr(info))
+        self.assertEqual(w.REPO, 'percona/pcsm-docs')
+        pages.assert_called_once_with('pulls?state=all')
+
+    def test_multiple_unmerged_prs_reuses_open_pr_without_blocking(self):
+        open_pr = {'title': '[Doc] PCSM-436: docs', 'base': {'ref': '1.2.0'},
+                   'state': 'open', 'updated_at': '2026-12-04T10:00:00Z'}
+        closed_pr = {'title': '[Doc] PCSM-436: older docs', 'base': {'ref': '1.2.0'},
+                     'state': 'closed', 'updated_at': '2026-12-03T10:00:00Z'}
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        with patch.object(w, 'gh_pages', return_value=[closed_pr, open_pr]):
+            self.assertIs(w.existing_pr(info), open_pr)
+
+    def test_documentation_branch_is_event_specific(self):
         info = {'issue': {'key': 'PCSM-401'}, 'release': '1.2.0'}
-        with patch.dict(os.environ, {'PCSM_ALLOW_MULTIPLE_DOC_PRS': 'true', 'GITHUB_RUN_ID': '47350000000'}):
-            self.assertEqual(w.documentation_branch(info, False, {'event_id': 'evt'}),
-                             'automation/pcsm-401-' + w.digest('1.2.0')[:10] + '-run-47350000000')
-        self.assertEqual(w.documentation_branch(info, False, {'event_id': 'evt'}),
-                         'automation/pcsm-401-' + w.digest('1.2.0')[:10])
+        first = w.documentation_branch(info, {'event_id': 'pcsm-1-100-10045'})
+        second = w.documentation_branch(info, {'event_id': 'pcsm-1-101-10045'})
+        self.assertNotEqual(first, second)
+        self.assertEqual(first, w.documentation_branch(info, {'event_id': 'pcsm-1-100-10045'}))
 
     def source_fixture(self, file, changed=False):
         url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
