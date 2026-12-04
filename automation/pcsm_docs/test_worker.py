@@ -283,7 +283,7 @@ class Guards(unittest.TestCase):
 
     def test_unmerged_pr_is_reused_and_merged_pr_does_not_block(self):
         info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
-        open_pr = {'title': 'PCSM-436: docs', 'base': {'ref': '1.2.0'},
+        open_pr = {'title': '[Doc] PCSM-436: docs', 'base': {'ref': '1.2.0'},
                    'state': 'open', 'updated_at': '2026-12-04T10:00:00Z'}
         closed_pr = {'title': '[Automation] [Doc] PCSM-436: docs', 'base': {'ref': '1.2.0'},
                      'state': 'closed', 'updated_at': '2026-12-03T10:00:00Z'}
@@ -656,9 +656,9 @@ class EvidenceAndMatching(unittest.TestCase):
             self.assertIsNone(w.existing_pr(info))
 
     def test_multiple_unmerged_prs_reuses_open_pr_without_blocking(self):
-        open_pr = {'title': 'PCSM-436: docs', 'base': {'ref': '1.2.0'},
+        open_pr = {'title': '[Doc] PCSM-436: docs', 'base': {'ref': '1.2.0'},
                    'state': 'open', 'updated_at': '2026-12-04T10:00:00Z'}
-        closed_pr = {'title': 'PCSM-436: older docs', 'base': {'ref': '1.2.0'},
+        closed_pr = {'title': '[Doc] PCSM-436: older docs', 'base': {'ref': '1.2.0'},
                      'state': 'closed', 'updated_at': '2026-12-03T10:00:00Z'}
         info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
         with patch.object(w, 'gh_pages', return_value=[closed_pr, open_pr]):
