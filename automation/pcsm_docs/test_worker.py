@@ -607,11 +607,14 @@ class Notifications(unittest.TestCase):
                         patch.object(w, 'collect_sources', return_value={'implementation_prs': []}), \
                         patch.object(w, 'draft_and_build', return_value=({}, {})) as draft, \
                         patch.object(w, 'publish', return_value=self.pr), \
-                        patch.object(w, 'followups') as followups:
+                        patch.object(w, 'followups') as followups, \
+                        patch.object(w, 'notify') as notify:
                     result = w.process(event())
                     self.assertEqual(result['status'], 'completed')
                     followups.assert_called_once()
                     self.assertEqual(draft.call_count, 0 if reuse else 1)
+                    expected_outcome = 'documentation PR already exists' if reuse else 'draft ready for human review'
+                    self.assertEqual(notify.call_args.args[3], expected_outcome)
                     self.assertEqual(len(self.writes), 1)
                     w.process(event())
                     self.assertEqual(len(self.writes), 1)
