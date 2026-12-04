@@ -28,6 +28,7 @@ REPO = 'percona/pcsm-docs'
 SOURCE_REPO = 'percona/percona-clustersync-mongodb'
 STATE_BRANCH = 'automation/pcsm-event-state'
 STATE_SAVE_ATTEMPTS = 3
+SOURCE_REFRESH_LIMIT = 2
 LOCK_VERIFY_ATTEMPTS = 5
 LOCK_VERIFY_DELAY_SECONDS = 1
 AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
@@ -37,6 +38,10 @@ BOARD_ID = 141
 
 class Blocked(Exception):
     pass
+
+
+class ImplementationPRChanged(Blocked):
+    """A linked implementation PR changed while documentation was being prepared."""
 
 
 class ApiError(Blocked):
@@ -600,6 +605,27 @@ def without_bot_comments(items):
     )]
 
 
+def implementation_pr_changed(before, after):
+    """Compare implementation evidence while ignoring moving base tips for stable merged PRs."""
+    before_head = (before.get('head') or {}).get('sha')
+    after_head = (after.get('head') or {}).get('sha')
+    before_base = before.get('base') or {}
+    after_base = after.get('base') or {}
+    stable_merge = (
+        before.get('merged') is True and after.get('merged') is True
+        and before.get('merge_commit_sha')
+        and before.get('merge_commit_sha') == after.get('merge_commit_sha')
+        and before.get('merged_at') == after.get('merged_at')
+    )
+    changed = any(before.get(field) != after.get(field) for field in (
+        'title', 'body', 'state', 'merged', 'merged_at', 'merge_commit_sha',
+        'updated_at', 'changed_files', 'additions', 'deletions'))
+    changed = changed or before_head != after_head or before_base.get('ref') != after_base.get('ref')
+    if not stable_merge and before_base.get('sha') != after_base.get('sha'):
+        changed = True
+    return changed
+
+
 def collect_sources(info):
     key = info['issue']['key']
     summary = info['issue']['fields'].get('summary', '')
@@ -656,14 +682,13 @@ def collect_sources(info):
             'url': commit.get('html_url'),
             'author_timestamp': ((commit.get('commit') or {}).get('author') or {}).get('date'),
         } for commit in commits]
-        prs.append({'pr': pr, 'files': files, 'commits': compact_commits,
+        prs.append({'repo': repo, 'pr': pr, 'files': files, 'commits': compact_commits,
                     'discussion': without_bot_comments(gh_pages('issues/' + number + '/comments', source=True, source_repo=repo)),
                     'reviews': without_bot_comments(gh_pages('pulls/' + number + '/reviews', source=True, source_repo=repo)),
                     'inline_comments': without_bot_comments(gh_pages('pulls/' + number + '/comments', source=True, source_repo=repo))})
         refreshed = gh('pulls/' + number, source=True, source_repo=repo)
-        if (pr['head']['sha'], pr['base']['sha'], pr['state'], pr['merged']) != (
-                refreshed['head']['sha'], refreshed['base']['sha'], refreshed['state'], refreshed['merged']):
-            raise Blocked('Implementation PR changed during evidence collection; review a fresh run.')
+        if implementation_pr_changed(pr, refreshed):
+            raise ImplementationPRChanged('Implementation PR changed during evidence collection; refreshing source evidence.')
     resolved_pr_count = len(prs)
     development_pr_gap = None
     if development_reports_prs:
@@ -995,10 +1020,12 @@ def publish(info, proposal, changes, test, state, event, source_prs=()):
         return prior
     for source in source_prs:
         snapshot = source['pr']
-        refreshed = gh('pulls/' + str(snapshot['number']), source=True)
-        if (snapshot['head']['sha'], snapshot['base']['sha'], snapshot['state'], snapshot['merged']) != (
-                refreshed['head']['sha'], refreshed['base']['sha'], refreshed['state'], refreshed['merged']):
-            raise Blocked('Implementation PR changed during drafting; review a fresh run.')
+        if source.get('repo'):
+            refreshed = gh('pulls/' + str(snapshot['number']), source=True, source_repo=source['repo'])
+        else:
+            refreshed = gh('pulls/' + str(snapshot['number']), source=True)
+        if implementation_pr_changed(snapshot, refreshed):
+            raise ImplementationPRChanged('Implementation PR changed during drafting; refreshing source evidence.')
     head = documentation_branch(info, test, event)
     state.data['head'] = head
     state.data['stages']['publication'] = 'starting'
@@ -1185,18 +1212,27 @@ def process(event, test=False):
             state.data['pr_url'] = pr['html_url']
             state.save()
         if not pr:
-            phase = 'implementation research'
-            evidence = collect_sources(info)
-            with tempfile.TemporaryDirectory(prefix='pcsm-docs-') as directory:
-                phase = 'draft and documentation build'
-                proposal, changes = draft_and_build(info, evidence, Path(directory))
-                development_gap = evidence.get('development_pr_gap')
-                if development_gap:
-                    questions = proposal.get('clarifications', [])
-                    if development_gap not in questions:
-                        proposal['clarifications'] = questions[:9] + [development_gap]
-                phase = 'PR publication'
-                pr = publish(info, proposal, changes, test, state, event, evidence['implementation_prs'])
+            for refresh in range(SOURCE_REFRESH_LIMIT + 1):
+                try:
+                    phase = 'implementation research'
+                    evidence = collect_sources(info)
+                    with tempfile.TemporaryDirectory(prefix='pcsm-docs-') as directory:
+                        phase = 'draft and documentation build'
+                        proposal, changes = draft_and_build(info, evidence, Path(directory))
+                        development_gap = evidence.get('development_pr_gap')
+                        if development_gap:
+                            questions = proposal.get('clarifications', [])
+                            if development_gap not in questions:
+                                proposal['clarifications'] = questions[:9] + [development_gap]
+                    phase = 'PR publication'
+                    pr = publish(info, proposal, changes, test, state, event, evidence['implementation_prs'])
+                    break
+                except ImplementationPRChanged as exc:
+                    if refresh == SOURCE_REFRESH_LIMIT:
+                        raise Blocked('Implementation PRs kept changing during drafting; no PR was published. Retry after the source PRs stabilize.') from None
+                    phase = 'implementation research'
+                    job_summary(str(exc) + ' Refreshing sources and regenerating the draft '
+                                + f'({refresh + 1}/{SOURCE_REFRESH_LIMIT} refreshes).')
         phase = 'eligibility recheck'
         current = verify(event)
         if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):
