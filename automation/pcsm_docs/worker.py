@@ -32,6 +32,7 @@ SOURCE_REFRESH_LIMIT = 2
 LOCK_VERIFY_ATTEMPTS = 5
 LOCK_VERIFY_DELAY_SECONDS = 1
 AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
+IGNORE_EXISTING_PR_LABEL = 'pcsm-docs-ignore-existing'
 TARGETS = {'10045': 'In QA', '10043': 'In Doc'}
 BOARD_ID = 141
 
@@ -347,7 +348,27 @@ def existing_pr(info):
     key = info['issue']['key']
     matches = []
     for pr in gh_pages('pulls?state=all'):
+        labels = pr.get('labels') or []
+        if any(
+            isinstance(label, dict) and label.get('name') == IGNORE_EXISTING_PR_LABEL
+            for label in labels
+        ):
+            continue
         title = pr['title']
+        title_markers = []
+        while True:
+            marker = re.match(r'^\\[(TEST|Automation|Doc)\\]\\s+', title, flags=re.IGNORECASE)
+            if not marker:
+                break
+            title_markers.append(marker.group(1).lower())
+            title = title[marker.end():]
+        documentation_marked = (
+            'doc' in title_markers
+            or AUTOMATION_PR_MARKER in (pr.get('body') or '')
+            or re.search(r'\\b(?:docs?|documentation)\\b', title, flags=re.IGNORECASE)
+        )
+        if not documentation_marked:
+            continue
         while True:
             unprefixed = re.sub(r'^\[(?:TEST|Automation|Doc)\]\s+', '', title,
                                 count=1, flags=re.IGNORECASE)
