@@ -88,35 +88,35 @@ def gh(path, method='GET', body=None, source=False):
     return api(f'https://api.github.com/repos/{repo}/{path}', token, method, body)
 
 
+def development_pull_request_count(value):
+    """Return Jira's overall Development PR count when its summary exposes one."""
+    if value is None:
+        return None
+    text = value if isinstance(value, str) else json.dumps(value)
+    patterns = (
+        r'pullrequest.{0,2000}?"overall"\s*:\s*\{[^{}]*?"count"\s*:\s*"?([0-9]+)',
+        r'pullrequest\s*=\s*\{[^{}]*?(?:stateCount|count)\s*=\s*([0-9]+)',
+        r'pullrequest.{0,1200}?(?:stateCount|count)["\s:=]+["]?([0-9]+)',
+    )
+    for pattern in patterns:
+        match = re.search(pattern, text, flags=re.IGNORECASE | re.DOTALL)
+        if match:
+            return int(match.group(1))
+    return None
+
+
 def development_has_pull_requests(value):
     """Read Jira's Development summary without relying on its private detail endpoint."""
+    count = development_pull_request_count(value)
+    if count is not None:
+        return count > 0
     if value is None:
         return False
     text = value if isinstance(value, str) else json.dumps(value)
-    matches = re.findall(
-        r'pullrequest.{0,1200}?(?:stateCount|count)["\s:=]+([0-9]+)', text, flags=re.IGNORECASE | re.DOTALL)
-    return any(int(count) > 0 for count in matches)
+    return 'pullrequest' in text.lower()
 
 
-def development_pull_request_numbers(key):
-    """Resolve Development-panel PRs through GitHub's public repository search."""
-    query = urlencode({'q': f'repo:{SOURCE_REPO} {key} is:pr', 'per_page': 100})
-    token = os.environ.get('PCSM_SOURCE_TOKEN', '')
-    result = api(f'https://api.github.com/search/issues?{query}', token)
-    if result.get('incomplete_results') or result.get('total_count', 0) > 100:
-        raise Blocked('GitHub search for Jira Development PRs was incomplete; link the implementation PR on the ticket.')
-    key_pattern = re.compile(rf'(?<![A-Za-z0-9]){re.escape(key)}(?![A-Za-z0-9])', re.IGNORECASE)
-    numbers = set()
-    for item in result.get('items', []):
-        url = item.get('html_url', '')
-        match = re.fullmatch(rf'https://github\.com/{re.escape(SOURCE_REPO)}/pull/([1-9][0-9]*)', url)
-        if not match or not item.get('pull_request'):
-            continue
-        if key_pattern.search((item.get('title') or '') + '\n' + (item.get('body') or '')):
-            numbers.add(match.group(1))
-    return sorted(numbers, key=int)
-
-
+def jira(path, method='GET', body=None):
 def jira(path, method='GET', body=None):
     auth = base64.b64encode((required('JIRA_EMAIL') + ':' + required('JIRA_API_TOKEN')).encode()).decode()
     jira_api = 'https://api.atlassian.com/ex/jira/07843b62-f0f6-4c9c-9c42-aaad27e6ff03'
@@ -491,18 +491,22 @@ def collect_sources(info):
     links = jira(f'/rest/api/3/issue/{key}/remotelink')
     raw = json.dumps({'ticket': info['issue'], 'comments': comments, 'links': links})
     pattern = r'https://github\.com/percona/percona-clustersync-mongodb/pull/([0-9]+)'
-    numbers = sorted(set(re.findall(pattern, raw)))
-    development_reports_prs = development_has_pull_requests(info['issue']['fields'].get('customfield_10000'))
+    linked_numbers = set(re.findall(pattern, raw))
+    development_summary = info['issue']['fields'].get('customfield_10000')
+    development_reports_prs = development_has_pull_requests(development_summary)
+    development_count = development_pull_request_count(development_summary)
+    development_numbers = set()
+    development_search_complete = True
     if development_reports_prs:
         try:
-            numbers = sorted(set(numbers) | set(development_pull_request_numbers(key)), key=int)
-        except ApiError:
-            if not numbers:
-                raise Blocked('Jira Development reports pull requests, but GitHub could not resolve them; link the implementation PR on the ticket.') from None
-    if not numbers and not documentation_only:
-        if development_reports_prs:
-            raise Blocked('Jira Development reports pull requests, but GitHub search found no implementation PR referencing this ticket; link the PR on the ticket.')
+            development_numbers = set(development_pull_request_numbers(key))
+        except Blocked:
+            # Preserve the evidence gap for human review; do not stop draft creation.
+            development_search_complete = False
+    numbers = sorted(linked_numbers | development_numbers, key=int)
+    if not numbers and not documentation_only and not development_reports_prs:
         raise Blocked('No implementation PR link was found in the ticket or Jira Development summary.')
+    prs = []
     prs = []
     for number in numbers:
         pr = gh('pulls/' + number, source=True)
@@ -519,6 +523,30 @@ def collect_sources(info):
         if (pr['head']['sha'], pr['base']['sha'], pr['state'], pr['merged']) != (
                 refreshed['head']['sha'], refreshed['base']['sha'], refreshed['state'], refreshed['merged']):
             raise Blocked('Implementation PR changed during evidence collection; review a fresh run.')
+    resolved_pr_count = len(prs)
+    development_pr_gap = None
+    if development_reports_prs:
+        if not development_search_complete:
+            if development_count is None:
+                development_pr_gap = (
+                    'Jira reports implementation PR activity, but the GitHub search was incomplete. '
+                    'Please identify or link the complete implementation PR set and confirm release applicability.')
+            else:
+                development_pr_gap = (
+                    f'Jira reports {development_count} implementation PRs, but the search was incomplete '
+                    f'and automation resolved {resolved_pr_count}. Please identify or link any missing PRs '
+                    'and confirm release applicability.')
+        elif development_count is None:
+            development_pr_gap = (
+                f'Jira reports implementation PR activity, but its total count could not be read. '
+                f'Automation resolved {resolved_pr_count} PRs. Please confirm the complete implementation '
+                'set and release applicability.')
+        elif resolved_pr_count < development_count:
+            development_pr_gap = (
+                f'Jira reports {development_count} implementation PRs, but automation resolved '
+                f'{resolved_pr_count} from ticket links and ticket-key search. Please identify or link '
+                'the remaining PRs and confirm release applicability.')
+
     fields = info['issue']['fields']
     ticket = {'key': key, 'url': SITE + '/browse/' + key,
               'summary': fields.get('summary', ''), 'description': fields.get('description'),
@@ -526,7 +554,12 @@ def collect_sources(info):
     return {'issue_key': key, 'jira': ticket,
             'documentation_only': documentation_only and not prs,
             'implementation_pr_urls': [p['pr']['html_url'] for p in prs],
-            'implementation_prs': prs, 'release': info['release'], 'docs_base': info['base']}
+            'implementation_prs': prs,
+            'development_pr_summary': {'reported_count': development_count,
+                                       'resolved_count': resolved_pr_count,
+                                       'search_complete': development_search_complete},
+            'development_pr_gap': development_pr_gap,
+            'release': info['release'], 'docs_base': info['base']}
 
 
 SCHEMA = {'type': 'object', 'additionalProperties': False,
@@ -1004,6 +1037,11 @@ def process(event, test=False):
             with tempfile.TemporaryDirectory(prefix='pcsm-docs-') as directory:
                 phase = 'draft and documentation build'
                 proposal, changes = draft_and_build(info, evidence, Path(directory))
+                development_gap = evidence.get('development_pr_gap')
+                if development_gap:
+                    questions = proposal.get('clarifications', [])
+                    if development_gap not in questions:
+                        proposal['clarifications'] = questions[:9] + [development_gap]
                 phase = 'PR publication'
                 pr = publish(info, proposal, changes, test, state, event, evidence['implementation_prs'])
         phase = 'eligibility recheck'
