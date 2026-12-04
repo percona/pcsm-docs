@@ -18,12 +18,14 @@ Data migration is a resource-intensive task. Therefore, we recommend installing 
 
 === ":material-debian: On Debian and Ubuntu" 
 
+PCSM 1.2.0 supports Ubuntu 26.04 (Resolute) on AMD64 and ARM64.
+
     1. Install `percona-release`:
 
         --8<-- "percona-release-apt.md"
 
     2. Enable the repository    
-
+    
         ```{.bash data-prompt="$"}
         $ sudo percona-release enable pcsm release
         ```
@@ -45,13 +47,12 @@ Data migration is a resource-intensive task. Therefore, we recommend installing 
         ```{.bash data-prompt="$"}
         $ sudo percona-release enable pcsm release
         ```  
-
     3. Install the package:
 
         ```{.bash data-prompt="$"}
         $ sudo yum install percona-clustersync-mongodb
         ``` 
-
+    
 === ":fontawesome-brands-amazon: On Amazon Linux 2023" 
 
     1. Install `percona-release`:
@@ -63,7 +64,6 @@ Data migration is a resource-intensive task. Therefore, we recommend installing 
         ```{.bash data-prompt="$"}
         $ sudo percona-release enable pcsm release
         ```  
-
     3. Install the package:
 
         ```{.bash data-prompt="$"}
