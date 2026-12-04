@@ -295,11 +295,31 @@ class Guards(unittest.TestCase):
 
     def test_existing_pr_matches_legacy_title_prefixes(self):
         info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
-        for title in ('[Doc] PCSM-436: docs', '[TEST] [Doc] PCSM-436: docs',
-                      '[Automation] [Doc] PCSM-436: docs'):
+        for title in (
+                '[Doc] PCSM-436: docs',
+                '[TEST] [Doc] PCSM-436: docs',
+                '[Automation] [Doc] PCSM-436: docs',
+                '[Docs] PCSM-436: docs',
+                '[Documentation] PCSM-436: docs',
+                '[TEST] [Automation] [Documentation] PCSM-436: docs',
+        ):
             pr = {'title': title, 'base': {'ref': '1.2.0'}, 'state': 'open'}
             with self.subTest(title=title), patch.object(w, 'gh_pages', return_value=[pr]):
                 self.assertIs(w.existing_pr(info), pr)
+
+    def test_unmarked_ticket_titles_are_not_documentation_matches(self):
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        for title in ('PCSM-436: docs', 'PCSM-436: unrelated change'):
+            pr = {'title': title, 'base': {'ref': '1.2.0'}, 'state': 'open'}
+            with self.subTest(title=title), patch.object(w, 'gh_pages', return_value=[pr]):
+                self.assertIsNone(w.existing_pr(info))
+
+    def test_automation_body_marker_identifies_documentation_match(self):
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        pr = {'title': 'PCSM-436: feature', 'body': w.AUTOMATION_PR_MARKER,
+              'base': {'ref': '1.2.0'}, 'state': 'open'}
+        with patch.object(w, 'gh_pages', return_value=[pr]):
+            self.assertIs(w.existing_pr(info), pr)
 
     def test_build_environment_excludes_secrets(self):
         with patch.dict(os.environ, {'GH_TOKEN': 'secret', 'OPENAI_API_KEY': 'secret', 'JIRA_API_TOKEN': 'secret'}):
@@ -654,6 +674,35 @@ class EvidenceAndMatching(unittest.TestCase):
         info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
         with patch.object(w, 'gh_pages', return_value=[pr]):
             self.assertIsNone(w.existing_pr(info))
+
+    def test_false_positive_label_skips_candidate_and_uses_next_match(self):
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        ignored = {'title': '[Doc] PCSM-436: false positive',
+                   'labels': [{'name': w.IGNORE_EXISTING_PR_LABEL}],
+                   'base': {'ref': '1.2.0'}, 'state': 'open'}
+        valid = {'title': '[Automation] [Doc] PCSM-436: feature documentation',
+                 'base': {'ref': '1.2.0'}, 'state': 'open'}
+        with patch.object(w, 'gh_pages', return_value=[ignored, valid]):
+            self.assertIs(w.existing_pr(info), valid)
+        with patch.object(w, 'gh_pages', return_value=[ignored]):
+            self.assertIsNone(w.existing_pr(info))
+
+    def test_existing_pr_requires_exact_ticket_and_release_branch(self):
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        wrong_ticket = {'title': '[Doc] PCSM-4360: docs',
+                        'base': {'ref': '1.2.0'}, 'state': 'open'}
+        wrong_release = {'title': '[Doc] PCSM-436: docs',
+                         'base': {'ref': 'main'}, 'state': 'open'}
+        for pr in (wrong_ticket, wrong_release):
+            with self.subTest(pr=pr), patch.object(w, 'gh_pages', return_value=[pr]):
+                self.assertIsNone(w.existing_pr(info))
+
+    def test_existing_pr_lookup_stays_in_documentation_repository(self):
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        with patch.object(w, 'gh_pages', return_value=[]) as pages:
+            self.assertIsNone(w.existing_pr(info))
+        self.assertEqual(w.REPO, 'percona/pcsm-docs')
+        pages.assert_called_once_with('pulls?state=all')
 
     def test_multiple_unmerged_prs_reuses_open_pr_without_blocking(self):
         open_pr = {'title': '[Doc] PCSM-436: docs', 'base': {'ref': '1.2.0'},
