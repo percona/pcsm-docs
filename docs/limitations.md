@@ -13,12 +13,13 @@ This page lists known limitations for using {{pcsm.full_name}} (PCSM).
 
 ## Cross-version replication
 
-- **Feature Compatibility Version (FCV) is not automatically checked between your source and target clusters**
+-  **FCV is checked only at startup**
 
-    PCSM does not automatically check the Feature Compatibility Version (FCV) between your source and target clusters. Because an incompatible FCV might cause replication failures, it is important to perform this check manually before you begin:
+    !!! admonition "Version added: 1.2.0"
+        
+    Each PCSM process checks the FCV on both clusters at startup. PCSM does not recheck FCV while a process is running or when an HA standby is promoted.
 
-    Confirm the FCV for both your source and target clusters.
-    Ensure the target cluster's FCV is equal to or higher than the source cluster's FCV.
+    For a planned FCV increase on both clusters, raise the target FCV first. PCSM cannot start if the source FCV is higher than the target FCV or if either cluster is changing its FCV. This startup rule does not change the [limitations on upgrades during a sync](#other). See [FCV compatibility](version-compatibility.md#feature-compatibility-version-fcv).
 
 - **Downgrade replication is not supported**
 
