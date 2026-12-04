@@ -82,8 +82,10 @@ def gh_actor():
     return slug + '[bot]'
 
 
-def gh(path, method='GET', body=None, source=False):
-    repo = SOURCE_REPO if source else REPO
+def gh(path, method='GET', body=None, source=False, source_repo=None):
+    repo = source_repo or (SOURCE_REPO if source else REPO)
+    if source and not re.fullmatch(r'percona/[A-Za-z0-9_.-]+', repo):
+        raise Blocked('Implementation PR repository is outside the approved Percona GitHub organization.')
     token = os.environ.get('PCSM_SOURCE_TOKEN', '') if source else required('GH_TOKEN')
     return api(f'https://api.github.com/repos/{repo}/{path}', token, method, body)
 
@@ -117,23 +119,85 @@ def development_has_pull_requests(value):
 
 
 
+def jira_development(path):
+    """Read Jira's internal, read-only Development detail endpoint as a best-effort source."""
+    auth = base64.b64encode((required('JIRA_EMAIL') + ':' + required('JIRA_API_TOKEN')).encode()).decode()
+    return api(SITE + path, auth, basic=True)
+
+
+def development_detail(issue_id, data_type):
+    query = urlencode({'issueId': issue_id, 'applicationType': 'GitHub', 'dataType': data_type})
+    result = jira_development('/rest/dev-status/latest/issue/detail?' + query)
+    if result.get('errors') or not isinstance(result.get('detail'), list):
+        raise Blocked('Jira Development detail was unavailable or incomplete.')
+    return result['detail']
+
+
+def development_pull_request_refs(issue_id):
+    """Read all GitHub PR URLs displayed in Jira's Development panel."""
+    details = development_detail(issue_id, 'pullrequest')
+    pattern = re.compile(r'https://github\.com/(percona/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?:/)?')
+    refs = set()
+
+    def visit(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key.lower() in {'url', 'html_url'} and isinstance(item, str):
+                    match = pattern.fullmatch(item)
+                    if match:
+                        refs.add((match.group(1), match.group(2)))
+                visit(item)
+        elif isinstance(value, list):
+            for item in value:
+                visit(item)
+
+    visit(details)
+    return refs
+
+
+def development_commits(issue_id):
+    """Read commit messages linked in Jira's Development panel."""
+    details = development_detail(issue_id, 'repository')
+    commits = []
+    for detail in details:
+        if not isinstance(detail, dict):
+            continue
+        for repository in detail.get('repositories', []):
+            if not isinstance(repository, dict):
+                continue
+            repo_url = repository.get('url', '')
+            repo_match = re.fullmatch(r'https://github\.com/(percona/[A-Za-z0-9_.-]+)', repo_url)
+            for commit in repository.get('commits', []):
+                if not isinstance(commit, dict):
+                    continue
+                commits.append({
+                    'repository': repo_match.group(1) if repo_match else None,
+                    'sha': commit.get('id'),
+                    'message': commit.get('message'),
+                    'url': commit.get('url'),
+                    'author_timestamp': commit.get('authorTimestamp'),
+                    'files': commit.get('files', []),
+                })
+    return commits
+
+
 def development_pull_request_numbers(key):
-    """Resolve Development-panel PRs through GitHub's public repository search."""
+    """Fallback search when Jira cannot return individual Development PR links."""
     query = urlencode({'q': f'repo:{SOURCE_REPO} {key} is:pr', 'per_page': 100})
     token = os.environ.get('PCSM_SOURCE_TOKEN', '')
     result = api(f'https://api.github.com/search/issues?{query}', token)
     if result.get('incomplete_results') or result.get('total_count', 0) > 100:
-        raise Blocked('GitHub search for Jira Development PRs was incomplete; link the implementation PR on the ticket.')
+        raise Blocked('GitHub search for Jira Development PRs was incomplete.')
     key_pattern = re.compile(rf'(?<![A-Za-z0-9]){re.escape(key)}(?![A-Za-z0-9])', re.IGNORECASE)
-    numbers = set()
+    refs = set()
     for item in result.get('items', []):
         url = item.get('html_url', '')
-        match = re.fullmatch(rf'https://github\.com/{re.escape(SOURCE_REPO)}/pull/([1-9][0-9]*)', url)
+        match = re.fullmatch(r'https://github\.com/(percona/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)', url)
         if not match or not item.get('pull_request'):
             continue
         if key_pattern.search((item.get('title') or '') + '\n' + (item.get('body') or '')):
-            numbers.add(match.group(1))
-    return sorted(numbers, key=int)
+            refs.add((match.group(1), match.group(2)))
+    return refs
 
 def jira(path, method='GET', body=None):
     auth = base64.b64encode((required('JIRA_EMAIL') + ':' + required('JIRA_API_TOKEN')).encode()).decode()
@@ -237,10 +301,10 @@ def verify(event):
     return {'issue': issue, 'release': release, 'base': branch, 'sha': base, 'history_id': history['id']}
 
 
-def gh_pages(path, source=False):
+def gh_pages(path, source=False, source_repo=None):
     result = []
     for page in range(1, 101):
-        batch = gh(path + ('&' if '?' in path else '?') + f'per_page=100&page={page}', source=source)
+        batch = gh(path + ('&' if '?' in path else '?') + f'per_page=100&page={page}', source=source, source_repo=source_repo)
         if not isinstance(batch, list):
             raise Blocked('Unexpected paginated response.')
         result.extend(batch)
@@ -508,61 +572,91 @@ def collect_sources(info):
     comments = paged_jira(f'/rest/api/3/issue/{key}/comment', 'comments')
     links = jira(f'/rest/api/3/issue/{key}/remotelink')
     raw = json.dumps({'ticket': info['issue'], 'comments': comments, 'links': links})
-    pattern = r'https://github\.com/percona/percona-clustersync-mongodb/pull/([0-9]+)'
-    linked_numbers = set(re.findall(pattern, raw))
+    linked_pattern = re.compile(r'https://github\.com/(percona/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?:/)?')
+    linked_refs = set(linked_pattern.findall(raw))
     development_summary = info['issue']['fields'].get('customfield_10000')
     development_reports_prs = development_has_pull_requests(development_summary)
     development_count = development_pull_request_count(development_summary)
-    development_numbers = set()
-    development_search_complete = True
+    development_refs = set()
+    development_lookup_complete = not development_reports_prs
+    development_commits_evidence = []
+    development_commit_lookup_complete = not development_reports_prs
     if development_reports_prs:
         try:
-            development_numbers = set(development_pull_request_numbers(key))
+            development_refs = development_pull_request_refs(info['issue']['id'])
+            development_lookup_complete = (
+                development_count is not None and len(development_refs) == development_count)
         except Blocked:
-            # Preserve the evidence gap for human review; do not stop draft creation.
-            development_search_complete = False
-    numbers = sorted(linked_numbers | development_numbers, key=int)
-    if not numbers and not documentation_only and not development_reports_prs:
+            development_lookup_complete = False
+        if not development_lookup_complete:
+            try:
+                development_refs |= development_pull_request_numbers(key)
+            except Blocked:
+                # Keep the available evidence; disclose the incomplete lookup for human review.
+                pass
+        try:
+            development_commits_evidence = development_commits(info['issue']['id'])
+            development_commit_lookup_complete = True
+        except Blocked:
+            development_commits_evidence = []
+            development_commit_lookup_complete = False
+    refs = sorted(linked_refs | development_refs, key=lambda item: (item[0], int(item[1])))
+    if not refs and not documentation_only and not development_reports_prs:
         raise Blocked('No implementation PR link was found in the ticket or Jira Development summary.')
     prs = []
-    for number in numbers:
-        pr = gh('pulls/' + number, source=True)
-        files = gh_pages('pulls/' + number + '/files', source=True)
+    for repo, number in refs:
+        pr = gh('pulls/' + number, source=True, source_repo=repo)
+        files = gh_pages('pulls/' + number + '/files', source=True, source_repo=repo)
         for file in files:
             validate_patch(file)
         if len(files) != pr.get('changed_files'):
             raise Blocked('Incomplete implementation PR file list.')
-        prs.append({'pr': pr, 'files': files,
-                    'discussion': without_bot_comments(gh_pages('issues/' + number + '/comments', source=True)),
-                    'reviews': without_bot_comments(gh_pages('pulls/' + number + '/reviews', source=True)),
-                    'inline_comments': without_bot_comments(gh_pages('pulls/' + number + '/comments', source=True))})
-        refreshed = gh('pulls/' + number, source=True)
+        commits = gh_pages('pulls/' + number + '/commits', source=True, source_repo=repo)
+        compact_commits = [{
+            'sha': commit.get('sha'),
+            'message': (commit.get('commit') or {}).get('message'),
+            'url': commit.get('html_url'),
+            'author_timestamp': ((commit.get('commit') or {}).get('author') or {}).get('date'),
+        } for commit in commits]
+        prs.append({'pr': pr, 'files': files, 'commits': compact_commits,
+                    'discussion': without_bot_comments(gh_pages('issues/' + number + '/comments', source=True, source_repo=repo)),
+                    'reviews': without_bot_comments(gh_pages('pulls/' + number + '/reviews', source=True, source_repo=repo)),
+                    'inline_comments': without_bot_comments(gh_pages('pulls/' + number + '/comments', source=True, source_repo=repo))})
+        refreshed = gh('pulls/' + number, source=True, source_repo=repo)
         if (pr['head']['sha'], pr['base']['sha'], pr['state'], pr['merged']) != (
                 refreshed['head']['sha'], refreshed['base']['sha'], refreshed['state'], refreshed['merged']):
             raise Blocked('Implementation PR changed during evidence collection; review a fresh run.')
     resolved_pr_count = len(prs)
     development_pr_gap = None
     if development_reports_prs:
-        if not development_search_complete:
+        if not development_lookup_complete:
             if development_count is None:
                 development_pr_gap = (
-                    'Jira reports implementation PR activity, but the GitHub search was incomplete. '
-                    'Please identify or link the complete implementation PR set and confirm release applicability.')
+                    'Jira reports implementation PR activity, but its Development-panel PR links could not be '
+                    'fully resolved. Please identify or link the complete PR set and confirm release applicability.')
             else:
                 development_pr_gap = (
-                    f'Jira reports {development_count} implementation PRs, but the search was incomplete '
-                    f'and automation resolved {resolved_pr_count}. Please identify or link any missing PRs '
-                    'and confirm release applicability.')
+                    f'Jira reports {development_count} implementation PRs, but automation resolved '
+                    f'{resolved_pr_count} candidates. The Jira Development detail lookup or fallback search was '
+                    'incomplete. Please identify any missing or unrelated PRs and confirm release applicability.')
         elif development_count is None:
             development_pr_gap = (
                 f'Jira reports implementation PR activity, but its total count could not be read. '
-                f'Automation resolved {resolved_pr_count} PRs. Please confirm the complete implementation '
-                'set and release applicability.')
+                f'Automation resolved {resolved_pr_count} PRs. Please confirm the complete implementation set.')
         elif resolved_pr_count != development_count:
             development_pr_gap = (
                 f'Jira reports {development_count} implementation PRs, but automation resolved '
-                f'{resolved_pr_count} candidates from ticket links and ticket-key search. Please '
-                'identify any missing or unrelated PRs and confirm release applicability.')
+                f'{resolved_pr_count} candidates from ticket links and Jira Development. Please identify any '
+                'missing or unrelated PRs and confirm release applicability.')
+        if not development_commit_lookup_complete:
+            commit_question = (
+                'Jira reports commits in the Development panel, but the linked commit details could not be read. '
+                'Please review the commits associated with the implementation PRs for additional user-facing '
+                'behavior or release applicability before publication.')
+            if development_pr_gap:
+                development_pr_gap += ' ' + commit_question
+            else:
+                development_pr_gap = commit_question
 
     fields = info['issue']['fields']
     ticket = {'key': key, 'url': SITE + '/browse/' + key,
@@ -572,9 +666,11 @@ def collect_sources(info):
             'documentation_only': documentation_only and not prs,
             'implementation_pr_urls': [p['pr']['html_url'] for p in prs],
             'implementation_prs': prs,
+            'development_commits': development_commits_evidence,
             'development_pr_summary': {'reported_count': development_count,
                                        'resolved_count': resolved_pr_count,
-                                       'search_complete': development_search_complete},
+                                       'detail_lookup_complete': development_lookup_complete,
+                                       'commit_lookup_complete': development_commit_lookup_complete},
             'development_pr_gap': development_pr_gap,
             'release': info['release'], 'docs_base': info['base']}
 
