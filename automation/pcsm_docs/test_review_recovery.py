@@ -263,7 +263,7 @@ class Recovery(unittest.TestCase):
             desired = {'digest': w.digest(event()), 'status': 'completed', 'stages': {}}
             remote = {**desired, 'status': status}
             with patch.object(w, 'gh', side_effect=w.ApiError(404)):
-                state = w.State(event(), False)
+                state = w.State(event())
             state.data = desired
             saved = {'sha': 'blob', 'content': base64.b64encode(json.dumps(remote).encode()).decode()}
             with patch.object(w, 'gh', return_value=saved):
