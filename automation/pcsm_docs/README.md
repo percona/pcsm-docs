@@ -14,7 +14,7 @@ Every generated documentation PR title starts with `[Automation] [Doc]`, whether
 If there is no implementation PR, the worker processes the ticket only when its summary starts with `[Doc]` (case-insensitive).
 That marker opts into an editorial-only path, which preserves technical meaning and blocks requests that require unsupported behavior claims.
 The model receives the ticket summary, description, and comment bodies with their IDs, alongside implementation PR evidence and target-branch documentation.
-If an implementation PR's content changes during drafting, the worker refreshes the evidence and regenerates the draft up to two times before publication. A changed target-branch SHA alone does not count as an update for a stably merged PR. If implementation PRs keep changing after two refreshes, the worker leaves the event retryable rather than publishing stale documentation.
+If an implementation PR changes during drafting, the worker refreshes the evidence and regenerates the draft up to two times. For stably merged PRs, a changed target-branch SHA alone does not count as an implementation update. If the source keeps changing, the worker creates a best-effort draft from the latest complete evidence and adds a clear human-review question instead of blocking PR creation.
 For implementation PRs, bot-authored comments and reviews are excluded because they can be stale or speculative; human-authored discussion and reviews remain available.
 This lets it compare user-facing intent and acceptance criteria with the implementation and cite the ticket.
 Account metadata and remote-link details are excluded from model input.
