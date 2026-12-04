@@ -26,7 +26,6 @@ PCSM 1.2.0 supports Ubuntu 26.04 (Resolute) on AMD64 and ARM64.
 
     2. Enable the repository    
 
-
         ```{.bash data-prompt="$"}
         $ sudo percona-release enable pcsm release
         ```
