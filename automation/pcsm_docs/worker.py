@@ -116,6 +116,25 @@ def development_has_pull_requests(value):
     return 'pullrequest' in text.lower()
 
 
+
+def development_pull_request_numbers(key):
+    """Resolve Development-panel PRs through GitHub's public repository search."""
+    query = urlencode({'q': f'repo:{SOURCE_REPO} {key} is:pr', 'per_page': 100})
+    token = os.environ.get('PCSM_SOURCE_TOKEN', '')
+    result = api(f'https://api.github.com/search/issues?{query}', token)
+    if result.get('incomplete_results') or result.get('total_count', 0) > 100:
+        raise Blocked('GitHub search for Jira Development PRs was incomplete; link the implementation PR on the ticket.')
+    key_pattern = re.compile(rf'(?<![A-Za-z0-9]){re.escape(key)}(?![A-Za-z0-9])', re.IGNORECASE)
+    numbers = set()
+    for item in result.get('items', []):
+        url = item.get('html_url', '')
+        match = re.fullmatch(rf'https://github\.com/{re.escape(SOURCE_REPO)}/pull/([1-9][0-9]*)', url)
+        if not match or not item.get('pull_request'):
+            continue
+        if key_pattern.search((item.get('title') or '') + '\n' + (item.get('body') or '')):
+            numbers.add(match.group(1))
+    return sorted(numbers, key=int)
+
 def jira(path, method='GET', body=None):
     auth = base64.b64encode((required('JIRA_EMAIL') + ':' + required('JIRA_API_TOKEN')).encode()).decode()
     jira_api = 'https://api.atlassian.com/ex/jira/07843b62-f0f6-4c9c-9c42-aaad27e6ff03'
