@@ -705,7 +705,7 @@ class EvidenceAndMatching(unittest.TestCase):
             refreshed['head']['sha'] = 'other-head'
         with patch.object(w, 'paged_jira', return_value=[]), patch.object(w, 'jira', return_value=[]), \
                 patch.object(w, 'gh', side_effect=[pr, refreshed]), \
-                patch.object(w, 'gh_pages', side_effect=[[file], [], [], []]):
+                patch.object(w, 'gh_pages', side_effect=[[file], [], [], [], []]):
             return w.collect_sources(info)
 
     def test_missing_deleted_file_patch_blocks(self):
@@ -735,7 +735,7 @@ class EvidenceAndMatching(unittest.TestCase):
             patch.object(w, 'paged_jira', return_value=[]),
             patch.object(w, 'jira', return_value=[]),
             patch.object(w, 'gh', side_effect=[pr, copy.deepcopy(pr)]),
-            patch.object(w, 'gh_pages', side_effect=[[file], [bot, human], [bot], [human, bot]]),
+            patch.object(w, 'gh_pages', side_effect=[[file], [], [bot, human], [bot], [human, bot]]),
         ):
             source = w.collect_sources({'issue': {'key': 'PCSM-459', 'fields': {'description': url}},
                                         'release': '1.2.0', 'base': '1.2.0'})['implementation_prs'][0]
