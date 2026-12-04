@@ -694,6 +694,17 @@ class EvidenceAndMatching(unittest.TestCase):
                 patch.object(w, 'gh_pages', return_value=[pr, dict(pr)]):
             with self.assertRaisesRegex(w.Blocked, 'Multiple documentation PRs'):
                 w.existing_pr(info)
+        with patch.dict(os.environ, {'PCSM_ALLOW_MULTIPLE_DOC_PRS': 'true'}), \
+                patch.object(w, 'gh_pages', return_value=[pr, dict(pr)]):
+            self.assertIsNone(w.existing_pr(info))
+
+    def test_multiple_pr_override_uses_run_specific_branch(self):
+        info = {'issue': {'key': 'PCSM-401'}, 'release': '1.2.0'}
+        with patch.dict(os.environ, {'PCSM_ALLOW_MULTIPLE_DOC_PRS': 'true', 'GITHUB_RUN_ID': '47350000000'}):
+            self.assertEqual(w.documentation_branch(info, False, {'event_id': 'evt'}),
+                             'automation/pcsm-401-' + w.digest('1.2.0')[:10] + '-run-47350000000')
+        self.assertEqual(w.documentation_branch(info, False, {'event_id': 'evt'}),
+                         'automation/pcsm-401-' + w.digest('1.2.0')[:10])
 
     def source_fixture(self, file, changed=False):
         url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
