@@ -88,6 +88,35 @@ def gh(path, method='GET', body=None, source=False):
     return api(f'https://api.github.com/repos/{repo}/{path}', token, method, body)
 
 
+def development_has_pull_requests(value):
+    """Read Jira's Development summary without relying on its private detail endpoint."""
+    if value is None:
+        return False
+    text = value if isinstance(value, str) else json.dumps(value)
+    matches = re.findall(
+        r'pullrequest.{0,1200}?(?:stateCount|count)["\s:=]+([0-9]+)', text, flags=re.IGNORECASE | re.DOTALL)
+    return any(int(count) > 0 for count in matches)
+
+
+def development_pull_request_numbers(key):
+    """Resolve Development-panel PRs through GitHub's public repository search."""
+    query = urlencode({'q': f'repo:{SOURCE_REPO} {key} is:pr', 'per_page': 100})
+    token = os.environ.get('PCSM_SOURCE_TOKEN', '')
+    result = api(f'https://api.github.com/search/issues?{query}', token)
+    if result.get('incomplete_results') or result.get('total_count', 0) > 100:
+        raise Blocked('GitHub search for Jira Development PRs was incomplete; link the implementation PR on the ticket.')
+    key_pattern = re.compile(rf'(?<![A-Za-z0-9]){re.escape(key)}(?![A-Za-z0-9])', re.IGNORECASE)
+    numbers = set()
+    for item in result.get('items', []):
+        url = item.get('html_url', '')
+        match = re.fullmatch(rf'https://github\.com/{re.escape(SOURCE_REPO)}/pull/([1-9][0-9]*)', url)
+        if not match or not item.get('pull_request'):
+            continue
+        if key_pattern.search((item.get('title') or '') + '\n' + (item.get('body') or '')):
+            numbers.add(match.group(1))
+    return sorted(numbers, key=int)
+
+
 def jira(path, method='GET', body=None):
     auth = base64.b64encode((required('JIRA_EMAIL') + ':' + required('JIRA_API_TOKEN')).encode()).decode()
     jira_api = 'https://api.atlassian.com/ex/jira/07843b62-f0f6-4c9c-9c42-aaad27e6ff03'
@@ -161,7 +190,8 @@ def verify(event):
     key = event['issue_key']
     result = jira('/rest/api/3/search/jql', 'POST', {
         'jql': f'filter = {board_filter} AND key = {key}', 'maxResults': 2,
-        'fields': ['summary', 'description', 'status', 'fixVersions', 'customfield_10066', 'issuetype', 'attachment']})
+        'fields': ['summary', 'description', 'status', 'fixVersions', 'customfield_10000',
+                   'customfield_10066', 'issuetype', 'attachment']})
     issues = result.get('issues', [])
     if len(issues) != 1 or issues[0]['key'] != key:
         raise Blocked('Ticket is not in the verified board filter.')
@@ -462,8 +492,17 @@ def collect_sources(info):
     raw = json.dumps({'ticket': info['issue'], 'comments': comments, 'links': links})
     pattern = r'https://github\.com/percona/percona-clustersync-mongodb/pull/([0-9]+)'
     numbers = sorted(set(re.findall(pattern, raw)))
+    development_reports_prs = development_has_pull_requests(info['issue']['fields'].get('customfield_10000'))
+    if development_reports_prs:
+        try:
+            numbers = sorted(set(numbers) | set(development_pull_request_numbers(key)), key=int)
+        except ApiError:
+            if not numbers:
+                raise Blocked('Jira Development reports pull requests, but GitHub could not resolve them; link the implementation PR on the ticket.') from None
     if not numbers and not documentation_only:
-        raise Blocked('No explicit implementation PR link in ticket, comments or remote links.')
+        if development_reports_prs:
+            raise Blocked('Jira Development reports pull requests, but GitHub search found no implementation PR referencing this ticket; link the PR on the ticket.')
+        raise Blocked('No implementation PR link was found in the ticket or Jira Development summary.')
     prs = []
     for number in numbers:
         pr = gh('pulls/' + number, source=True)

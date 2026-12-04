@@ -9,7 +9,7 @@ Jira Automation dispatches a workflow when a ticket enters an eligible status.
 The validation job checks board membership, Needs Doc, Fix version, and the last status transition.
 The worker uses the exact Fix version name as the documentation branch.
 
-The worker discovers explicitly linked implementation PRs from Jira descriptions, comments, and remote links.
+The worker discovers explicitly linked implementation PRs from Jira descriptions, comments, and remote links. It also reads the Jira Development summary; when that summary reports pull requests, it searches the implementation repository for PRs that reference the ticket key and verifies each match through the GitHub API. Jira's supported issue response provides Development summary data, not the individual PR URLs shown in the panel. If a Development PR cannot be matched by ticket key, add its URL to the ticket description, comments, or remote links.
 Every generated documentation PR title starts with `[Automation] [Doc]`, whether or not an implementation PR is linked. Controlled-test PRs start with `[TEST] [Automation] [Doc]`.
 If there is no implementation PR, the worker processes the ticket only when its summary starts with `[Doc]` (case-insensitive).
 That marker opts into an editorial-only path, which preserves technical meaning and blocks requests that require unsupported behavior claims.
@@ -116,7 +116,7 @@ Confirm these IDs and the board filter during provisioning.
 The rule needs no schedule or separate email action.
 
 Restrict the controlled-test rule to the ticket configured in `PCSM_DOCS_TEST_ISSUE`.
-The ticket must contain an explicit implementation PR link in its description, comments, or remote links, unless its summary starts with `[Doc]`.
+The ticket should contain an explicit implementation PR link in its description, comments, or remote links. When Jira's Development summary reports pull requests, the worker also searches the implementation repository for PRs that reference the ticket key. An unresolved Development PR must be linked explicitly. If there is no implementation PR, the worker processes the ticket only when its summary starts with `[Doc]`.
 `[Doc]` tickets without an implementation PR are limited to editorial changes supported by the ticket and existing target-branch documentation; technical behavior changes still require implementation evidence.
 All generated documentation PR titles start with `[Automation] [Doc]`; controlled-test PRs start with `[TEST] [Automation] [Doc]`. The worker also recognizes existing PRs with legacy `[Doc]` titles to prevent duplicates. It does not follow related Jira issues to discover implementation PRs.
 
@@ -165,7 +165,7 @@ An accepted dispatch confirms request acceptance; inspect the GitHub run for the
    Wrong-board, Needs Doc No, stale, and mismatched events must fail without writes.
 
 3. Configure the remaining credentials and model.
-   Confirm the test ticket contains a relevant implementation PR link or starts with `[Doc]`, and has exactly one Fix version.
+   Confirm the test ticket contains a relevant implementation PR link, has its PR visible in Jira's Development summary, or starts with `[Doc]`, and has exactly one Fix version.
    Verify that the matching documentation branch exists with appropriate release content.
    Set `PCSM_DOCS_TEST_ENABLED` to `true`; leave `PCSM_DOCS_ENABLED` false.
 
