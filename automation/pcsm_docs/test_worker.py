@@ -805,6 +805,8 @@ class EvidenceAndMatching(unittest.TestCase):
             expected = sorted([source, w.SITE + '/browse/PCSM-436'])
             self.assertEqual(model.call_args_list[0].args[0]['allowed_claim_sources'], expected)
             self.assertEqual(model.call_args_list[1].args[0]['sources']['allowed_claim_sources'], expected)
+            self.assertFalse(model.call_args_list[0].kwargs['minimal_style_pass'])
+            self.assertTrue(model.call_args_list[1].kwargs['minimal_style_pass'])
 
 
 if __name__ == '__main__':

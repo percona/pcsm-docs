@@ -38,18 +38,19 @@ class Evidence(unittest.TestCase):
         self.assertNotIn('private@example.com', json.dumps(result))
         self.assertNotIn('private link metadata', json.dumps(result))
 
-    def test_documentation_prs_do_not_inflate_implementation_count(self):
+    def test_linked_docs_and_build_prs_have_correct_implementation_count(self):
         code_urls = [
             'https://github.com/percona/percona-clustersync-mongodb/pull/302',
             'https://github.com/percona/percona-clustersync-mongodb/pull/314',
+            'https://github.com/Percona-Lab/jenkins-pipelines/pull/4741',
         ]
         docs_url = 'https://github.com/percona/pcsm-docs/pull/129'
         info = {'issue': {'id': '436', 'key': 'PCSM-436', 'fields': {
             'summary': 'User-facing feature',
             'description': 'Implementation: ' + ' '.join(code_urls + [docs_url]),
             'customfield_10000': (
-                '{"pullrequest":{"overall":{"count":3}},'
-                '"repository":{"overall":{"count":0}}}') }},
+                '{"pullrequest":{"overall":{"count":4}},'
+                '"repository":{"overall":{"count":1}}}') }},
             'release': '1.2.0', 'base': '1.2.0'}
         prs = {url.rsplit('/', 1)[-1]: {
             'html_url': url, 'head': {'sha': 'head'}, 'base': {'sha': 'base', 'ref': '1.2.0'},
@@ -58,27 +59,82 @@ class Evidence(unittest.TestCase):
         refs = {
             ('percona/percona-clustersync-mongodb', '302'),
             ('percona/percona-clustersync-mongodb', '314'),
+            ('percona-lab/jenkins-pipelines', '4741'),
             ('percona/pcsm-docs', '129'),
+        }
+        commit = {'repository': 'percona-lab/jenkins-pipelines', 'repository_supported': True,
+                  'sha': 'abcdef7', 'message': 'Add Ubuntu 26.04 package builds',
+                  'url': 'https://github.com/Percona-Lab/jenkins-pipelines/commit/abcdef7',
+                  'files': ['Jenkinsfile']}
+        commit_detail = {
+            'sha': 'abcdef7000000000000000000000000000000000',
+            'html_url': commit['url'],
+            'commit': {'message': 'Add Ubuntu 26.04 package builds'},
+            'files': [{'filename': 'Jenkinsfile', 'status': 'modified', 'additions': 4,
+                       'deletions': 1, 'patch': '@@ -1 +1 @@\n-old\n+new'}],
         }
 
         def get_pr(path, *args, **kwargs):
+            if path.startswith('commits/'):
+                return copy.deepcopy(commit_detail)
             number = path.split('/')[1]
             return copy.deepcopy(prs[number])
 
         with patch.object(w, 'paged_jira', return_value=[]), \
                 patch.object(w, 'jira', return_value=[]), \
                 patch.object(w, 'development_pull_request_refs', return_value=refs), \
-                patch.object(w, 'development_commits', return_value=[]), \
+                patch.object(w, 'development_commits', return_value=[commit]), \
                 patch.object(w, 'gh', side_effect=get_pr), \
                 patch.object(w, 'gh_pages', return_value=[]):
             result = w.collect_sources(info)
 
-        self.assertEqual(result['implementation_pr_urls'], code_urls)
-        self.assertEqual(result['development_pr_summary']['reported_count'], 3)
-        self.assertEqual(result['development_pr_summary']['development_panel_resolved_count'], 3)
+        self.assertEqual(set(result['implementation_pr_urls']), set(code_urls))
+        self.assertEqual(result['development_pr_summary']['reported_count'], 4)
+        self.assertEqual(result['development_pr_summary']['development_panel_resolved_count'], 4)
         self.assertEqual(result['development_pr_summary']['excluded_documentation_pr_count'], 1)
-        self.assertEqual(result['development_pr_summary']['expected_implementation_count'], 2)
+        self.assertEqual(result['development_pr_summary']['expected_implementation_count'], 3)
+        self.assertTrue(result['development_commits'][0]['details_available'])
+        self.assertEqual(result['development_commits'][0]['files'][0]['filename'], 'Jenkinsfile')
+        self.assertEqual(result['development_commits'][0]['files'][0]['patch'], '@@ -1 +1 @@\n-old\n+new')
+        self.assertEqual(result['unavailable_development_commit_details'], [])
         self.assertIsNone(result['development_pr_gap'])
+
+    def test_development_panel_reads_percona_lab_pull_requests_and_commits(self):
+        pr_url = 'https://github.com/Percona-Lab/jenkins-pipelines/pull/4741'
+        commit_url = 'https://github.com/Percona-Lab/jenkins-pipelines/commit/abcdef7'
+        pull_request_detail = [{'pullRequests': [{'url': pr_url}]}]
+        commit_detail = [{'repositories': [{'url': 'https://github.com/Percona-Lab/jenkins-pipelines',
+            'commits': [{'id': 'abcdef7', 'message': 'Add Ubuntu package build', 'url': commit_url,
+                        'authorTimestamp': '2026-12-03T12:00:00Z', 'files': ['Jenkinsfile']}]}]}]
+        with patch.object(w, 'development_detail', side_effect=[pull_request_detail, commit_detail]):
+            refs = w.development_pull_request_refs('436')
+            commits = w.development_commits('436')
+        self.assertEqual(refs, {('percona-lab/jenkins-pipelines', '4741')})
+        self.assertEqual(commits[0]['repository'], 'percona-lab/jenkins-pipelines')
+        self.assertTrue(commits[0]['repository_supported'])
+        self.assertEqual(commits[0]['url'], commit_url)
+        api_commit = {'sha': 'abcdef7000000000000000000000000000000000',
+                      'commit': {'message': 'Add Ubuntu package build'},
+                      'files': [{'filename': 'Jenkinsfile', 'patch': '@@ -1 +1 @@'}]}
+        with patch.object(w, 'gh', return_value=api_commit) as github:
+            enriched, gaps = w.development_commit_details(commits)
+        github.assert_called_once_with('commits/abcdef7', source=True,
+                                      source_repo='percona-lab/jenkins-pipelines')
+        self.assertTrue(enriched[0]['details_available'])
+        self.assertEqual(enriched[0]['files'][0]['filename'], 'Jenkinsfile')
+        self.assertEqual(gaps, [])
+
+    def test_unavailable_linked_pr_becomes_a_review_gap(self):
+        pr_url = 'https://github.com/Percona-Lab/jenkins-pipelines/pull/4741'
+        info = {'issue': {'key': 'PCSM-436', 'fields': {
+            'summary': 'User-facing feature', 'description': 'Implementation: ' + pr_url}},
+            'release': '1.2.0', 'base': '1.2.0'}
+        with patch.object(w, 'paged_jira', return_value=[]), \
+                patch.object(w, 'jira', return_value=[]), \
+                patch.object(w, 'gh', side_effect=w.Blocked('GitHub access denied')):
+            result = w.collect_sources(info)
+        self.assertEqual(result['unavailable_source_pr_details'], [pr_url])
+        self.assertIn(pr_url, result['development_pr_gap'])
 
     def test_ticket_claim_is_allowed_in_both_model_passes(self):
         url = w.SITE + '/browse/PCSM-436'

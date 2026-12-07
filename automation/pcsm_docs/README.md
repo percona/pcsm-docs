@@ -9,9 +9,9 @@ Jira Automation dispatches a workflow when a ticket enters an eligible status.
 The validation job checks board membership, Needs Doc, Fix version, and the last status transition.
 The worker uses the exact Fix version name as the documentation branch.
 
-The worker discovers implementation PRs from Jira descriptions, comments, remote links, and Jira's Development panel. Links to this documentation repository are excluded from implementation evidence, so a previous or unrelated documentation PR cannot be mistaken for a code change. Each resolved implementation PR records how it was found. The worker reads every Development-panel PR URL and linked commit from Jira's internal `dev-status` detail endpoint, then verifies each PR through GitHub and includes its description, commits, full diff, changed test-file names, reviews, and discussion as draft evidence. Human Jira comments include their author and timestamp; bot-authored implementation PR comments and reviews are excluded.
+The worker discovers implementation PRs from Jira descriptions, comments, remote links, and both Jira Development tabs: **Pull requests** and **Commits**. It reads linked PRs and commits from Jira's internal `dev-status` detail endpoint across the connected `percona` and `Percona-Lab` GitHub organizations. This includes build or packaging PRs such as `Percona-Lab/jenkins-pipelines`, alongside PCSM code PRs. Links to this documentation repository are excluded from implementation evidence, so a previous or unrelated documentation PR cannot be mistaken for a code change. Each resolved implementation PR records how it was found. The worker verifies each PR through GitHub and includes its description, commits, full diff, changed test-file names, reviews, and discussion as draft evidence. It also fetches full details and patches for Jira-linked commits in approved organizations. Human Jira comments include their author and timestamp; bot-authored implementation PR comments and reviews are excluded. Jira-linked PRs or commits outside the approved organizations, and inaccessible commit details, appear in an evidence gap with their repository and identifier.
 
-This Jira endpoint is undocumented and unsupported. If it is unavailable or returns incomplete data, the worker falls back to ticket-key search in the configured implementation repository and marks the lookup incomplete. It compares the Development-panel PR URL count with Jira's summary, accounting for documentation-repository PRs separately when checking the implementation candidate set. It also compares linked commit counts. If a lookup is incomplete or a count differs, the worker still creates an otherwise valid draft and adds the evidence gap to the PR description and outcome comment for human review. The worker supplies changed test patches when present, but it does not collect CI check-run results; generated docs must not claim tests passed without an explicit source.
+This Jira endpoint is undocumented and unsupported. If it is unavailable or returns incomplete data, the worker falls back to ticket-key search in the configured implementation repository and marks the lookup incomplete. It compares the Development-panel PR URL count with Jira's summary, accounting for documentation-repository PRs separately when checking the implementation candidate set. It also compares linked commit counts and verifies accessible commit details. If a lookup is incomplete or a count differs, the worker still creates an otherwise valid draft and adds the evidence gap to the PR description and outcome comment for human review. The worker supplies changed test patches when present, but it does not collect CI check-run results; generated docs must not claim tests passed without an explicit source.
 Every generated documentation PR title starts with `[Automation] [Doc]`.
 If there is no implementation PR, the worker processes the ticket only when its summary starts with `[Doc]` (case-insensitive).
 That marker opts into an editorial-only path, which preserves technical meaning and blocks requests that require unsupported behavior claims.
@@ -33,7 +33,9 @@ acceptance criteria, and target-branch docs. It follows explicit upstream refere
 contents are supplied; otherwise, it puts the link and a question in the PR for human review.
 The model follows the [Percona Documentation Style Guide](https://docs.percona.com/style-guide/)
 and the target release branch's `CONTRIBUTING.md`, `.vale.ini`, and `.github/styles`; these local
-rules are supplied directly and are checked by Vale before PR creation.
+rules are supplied directly and are checked by Vale before PR creation. The separate
+`revision-style.txt` applies the user's Minimal Styling Rule only in Pass 2, and only to edited or
+added documentation text. Pass 1 and unchanged text do not receive those strict rules.
 The PR description and outcome comment list focused questions under “Needs SME input before
 publication.” Evidence gaps do not bypass exact-edit, source, Vale, or strict-build validation.
 Bot summaries such as Qodo are not treated as technical evidence; humans resolve open questions.
@@ -80,7 +82,7 @@ Do not place credentials in tickets, source files, or dispatch payloads.
 | --- | --- |
 | `PCSM_JIRA_EMAIL`, `PCSM_JIRA_API_TOKEN` | Jira service identity with board, filter, ticket, history, and comment access; permission to add a remote link. |
 | `PCSM_DOCS_APP_PRIVATE_KEY` | GitHub App installation token generation. Grant Contents and Pull requests write permissions on this repository. |
-| `PCSM_SOURCE_TOKEN` | Optional read-only credential for the implementation repository. |
+| `PCSM_SOURCE_TOKEN` | Optional read-only credential for the implementation and connected build repositories. |
 | `PCSM_OPENAI_API_KEY` | API project with permission to process the selected ticket and code evidence. |
 
 Pull requests write permission covers outcome comments through the GitHub issue-comments API.

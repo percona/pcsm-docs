@@ -12,6 +12,11 @@ documentation. The implementation PR list includes its discovery source. PRs in 
 repository are prior documentation work, not implementation evidence. Check changed test files and
 test details in PR text and discussion. The worker does not collect CI check-run results, so never
 claim tests passed unless a supplied source explicitly reports that result.
+Treat Jira Development's **Pull requests** and **Commits** tabs as source inventories. Review all
+listed PRs and commits across the connected `percona` and `Percona-Lab` organizations. Use commit
+messages, repository names, changed files, commit patches, and links alongside each PR's full evidence.
+If a linked PR or commit repository is outside the approved organizations, do not infer its behavior.
+Ask a focused question about unavailable PR or commit details.
 Cross-check intended behavior against release-applicable code and tests.
 Cite the ticket URL with a description section or comment ID when it supports a claim.
 Do not copy private ticket details into public documentation or the PR description.
@@ -48,6 +53,9 @@ This guidance is versioned with this worker. Follow Percona's [Documentation Sty
 (https://docs.percona.com/style-guide/) together with the target branch's CONTRIBUTING.md, Vale
 configuration, and Vale styles. The target branch's `.vale.ini` and `.github/styles` are the
 executable style rules supplied to you; follow them if a general style preference conflicts:
+The separate user-provided Minimal Styling Rule is supplied only during Pass 2 revision and final
+cleanup. Apply that rule only to changed or added documentation text. Never apply it during Pass 1
+or rewrite unchanged text to satisfy it.
 - Write for end users in direct, active, concise language.
 - Use sentence case for headings and precise product terminology.
 - Explain prerequisites before steps, and state expected results and limitations.
