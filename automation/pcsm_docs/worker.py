@@ -10,6 +10,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 import hashlib
 from html import escape
+from html.parser import HTMLParser
 import json
 import os
 import re
@@ -20,7 +21,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 SITE = 'https://perconadev.atlassian.net'
@@ -33,6 +34,12 @@ LOCK_VERIFY_ATTEMPTS = 5
 LOCK_VERIFY_DELAY_SECONDS = 1
 AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
 IGNORE_EXISTING_PR_LABEL = 'pcsm-docs-ignore-existing'
+UPSTREAM_REFERENCE_HOSTS = (
+    'percona.com', 'mongodb.com', 'ubuntu.com', 'debian.org', 'golang.org',
+    'go.dev', 'kubernetes.io', 'docker.com', 'python.org', 'pypa.io', 'github.com',
+)
+MAX_UPSTREAM_REFERENCES = 10
+MAX_UPSTREAM_REFERENCE_BYTES = 200_000
 TARGETS = {'10045': 'In QA', '10043': 'In Doc'}
 BOARD_ID = 141
 
@@ -611,6 +618,128 @@ def without_bot_comments(items):
     )]
 
 
+def is_supporting_test_file(path):
+    """Identify changed test sources; their complete patches remain in PR evidence."""
+    normalized = path.replace('\\', '/').lower()
+    name = normalized.rsplit('/', 1)[-1]
+    return bool(
+        re.search(r'(?:^|/)(?:test|tests|__tests__|spec|specs)(?:/|$)', normalized)
+        or re.match(r'(?:test|tests|spec|specs)[_.-]', name)
+        or re.search(r'[._-](?:test|spec)(?:\.[^.]+)+$', name)
+    )
+
+
+class ReferenceText(HTMLParser):
+    """Extract readable text from public documentation pages without executing markup."""
+    HIDDEN = {'script', 'style', 'svg', 'noscript', 'template'}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.hidden = 0
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.HIDDEN:
+            self.hidden += 1
+
+    def handle_endtag(self, tag):
+        if tag in self.HIDDEN and self.hidden:
+            self.hidden -= 1
+
+    def handle_data(self, data):
+        if not self.hidden and data.strip():
+            self.parts.append(data.strip())
+
+
+def public_upstream_reference(url):
+    """Fetch only explicit HTTPS links on known public documentation domains."""
+    try:
+        parts = urlsplit(url)
+        host = (parts.hostname or '').lower().rstrip('.')
+        port = parts.port
+    except ValueError:
+        return {'url': url, 'available': False, 'status': 'invalid_url'}
+    if (parts.scheme != 'https' or not host or parts.username or parts.password
+            or port not in (None, 443) or parts.query):
+        return {'url': url, 'available': False, 'status': 'not_fetched'}
+    approved = any(host == domain or host.endswith('.' + domain)
+                   for domain in UPSTREAM_REFERENCE_HOSTS)
+    if not approved:
+        return {'url': url, 'available': False, 'status': 'host_not_approved'}
+    fetch_url = urlunsplit((parts.scheme, parts.netloc, parts.path, '', ''))
+    request = Request(fetch_url, headers={
+        'Accept': 'text/html, text/plain, text/markdown, application/json',
+        'User-Agent': 'pcsm-docs-event-worker',
+    })
+    try:
+        with build_opener(NoRedirect).open(request, timeout=20) as response:
+            content_type = response.headers.get('Content-Type', '').split(';', 1)[0].lower()
+            if content_type not in {'text/html', 'text/plain', 'text/markdown', 'application/json'}:
+                return {'url': url, 'available': False, 'status': 'unsupported_content_type'}
+            raw = response.read(MAX_UPSTREAM_REFERENCE_BYTES + 1)
+            if len(raw) > MAX_UPSTREAM_REFERENCE_BYTES:
+                return {'url': url, 'available': False, 'status': 'content_too_large'}
+    except HTTPError as exc:
+        return {'url': url, 'available': False, 'status': f'http_{exc.code}'}
+    except Exception:
+        return {'url': url, 'available': False, 'status': 'fetch_failed'}
+    text = raw.decode('utf-8', 'replace')
+    if content_type == 'text/html':
+        parser = ReferenceText()
+        parser.feed(text)
+        text = '\n'.join(parser.parts)
+    return {'url': url, 'available': bool(text.strip()), 'content_type': content_type,
+            'content': text[:MAX_UPSTREAM_REFERENCE_BYTES]}
+
+
+def collect_upstream_references(issue, prs):
+    """Load linked official upstream guidance from Jira and human PR discussion."""
+    def source_text(value):
+        return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+    source_texts = [
+        source_text(issue.get('fields', {}).get('description') or ''),
+        *(source_text(comment.get('body') or '')
+          for comment in issue.get('_source_comments', [])),
+        source_text(issue.get('_source_remotelinks', [])),
+    ]
+    for item in prs:
+        pr = item['pr']
+        source_texts.append(pr.get('body') or '')
+        for category in ('discussion', 'reviews', 'inline_comments'):
+            source_texts.extend(comment.get('body') or '' for comment in item.get(category, []))
+        source_texts.extend(file.get('patch') or '' for file in item.get('files', []))
+    known_pr_urls = {item['pr'].get('html_url', '').rstrip('/') for item in prs}
+    pattern = re.compile(r'https://[^\s<>\"\']+')
+    approved_urls = set()
+    other_urls = set()
+    for source in source_texts:
+        for match in pattern.findall(source):
+            url = match.rstrip('.,;:!?) ]}')
+            try:
+                host = (urlsplit(url).hostname or '').lower().rstrip('.')
+            except ValueError:
+                continue
+            # Jira links and collected implementation PRs are already represented.
+            if host == 'perconadev.atlassian.net' or url.rstrip('/') in known_pr_urls:
+                continue
+            path = urlsplit(url).path
+            if (host == 'github.com'
+                    and re.match(r'^/percona/pcsm-docs/pull/[0-9]+(?:/|$)', path)):
+                continue
+            if any(host == domain or host.endswith('.' + domain)
+                   for domain in UPSTREAM_REFERENCE_HOSTS):
+                approved_urls.add(url)
+            else:
+                other_urls.add(url)
+    # Prefer recognized official docs so unrelated links cannot crowd them out.
+    urls = sorted(approved_urls,
+                  key=lambda url: (urlsplit(url).hostname == 'github.com', url))[:MAX_UPSTREAM_REFERENCES - 2]
+    urls += sorted(other_urls)[:MAX_UPSTREAM_REFERENCES - len(urls)]
+    refs = [public_upstream_reference(url) for url in urls]
+    return refs
+
+
 def implementation_pr_changed(before, after):
     """Compare implementation evidence while ignoring moving base tips for stable merged PRs."""
     before_head = (before.get('head') or {}).get('sha')
@@ -645,25 +774,29 @@ def collect_sources(info, tolerate_source_changes=False):
     links = jira(f'/rest/api/3/issue/{key}/remotelink')
     raw = json.dumps({'ticket': info['issue'], 'comments': comments, 'links': links})
     linked_pattern = re.compile(r'https://github\.com/(percona/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)(?:/)?')
-    linked_refs = set(linked_pattern.findall(raw))
+    # This repository contains the generated documentation PRs. Those links can
+    # appear in Jira comments and must not be counted or treated as implementation.
+    linked_refs = {ref for ref in linked_pattern.findall(raw) if ref[0] != REPO}
     development_summary = info['issue']['fields'].get('customfield_10000')
     development_reports_prs = development_has_pull_requests(development_summary)
     development_count = development_pull_request_count(development_summary)
     development_commit_total = development_commit_count(development_summary)
     development_refs = set()
+    fallback_refs = set()
     development_lookup_complete = not development_reports_prs
     development_commits_evidence = []
     development_commit_lookup_complete = not development_reports_prs
     if development_reports_prs:
         try:
             development_refs = development_pull_request_refs(info['issue']['id'])
+            development_refs = {ref for ref in development_refs if ref[0] != REPO}
             development_lookup_complete = (
                 development_count is not None and len(development_refs) == development_count)
         except Blocked:
             development_lookup_complete = False
         if not development_lookup_complete:
             try:
-                development_refs |= development_pull_request_numbers(key)
+                fallback_refs = development_pull_request_numbers(key)
             except Blocked:
                 # Keep the available evidence; disclose the incomplete lookup for human review.
                 pass
@@ -675,7 +808,8 @@ def collect_sources(info, tolerate_source_changes=False):
         except Blocked:
             development_commits_evidence = []
             development_commit_lookup_complete = False
-    refs = sorted(linked_refs | development_refs, key=lambda item: (item[0], int(item[1])))
+    refs = sorted(linked_refs | development_refs | fallback_refs,
+                  key=lambda item: (item[0], int(item[1])))
     if not refs and not documentation_only and not development_reports_prs:
         raise Blocked('No implementation PR link was found in the ticket or Jira Development summary.')
     prs = []
@@ -694,7 +828,22 @@ def collect_sources(info, tolerate_source_changes=False):
             'url': commit.get('html_url'),
             'author_timestamp': ((commit.get('commit') or {}).get('author') or {}).get('date'),
         } for commit in commits]
+        test_files = sorted(file['filename'] for file in files
+                            if is_supporting_test_file(file.get('filename', '')))
+        discovery_sources = []
+        if (repo, number) in development_refs:
+            discovery_sources.append('Jira Development panel')
+        if (repo, number) in linked_refs:
+            discovery_sources.append('Jira description, comments, or remote links')
+        if (repo, number) in fallback_refs:
+            discovery_sources.append('Jira ticket-key search fallback')
         prs.append({'repo': repo, 'pr': pr, 'files': files, 'commits': compact_commits,
+                    'discovery_sources': discovery_sources,
+                    'supporting_tests': {
+                        'changed_test_files': test_files,
+                        'test_file_patches_included': bool(test_files),
+                        'check_run_results_collected': False,
+                    },
                     'discussion': without_bot_comments(gh_pages('issues/' + number + '/comments', source=True, source_repo=repo)),
                     'reviews': without_bot_comments(gh_pages('pulls/' + number + '/reviews', source=True, source_repo=repo)),
                     'inline_comments': without_bot_comments(gh_pages('pulls/' + number + '/comments', source=True, source_repo=repo))})
@@ -739,7 +888,13 @@ def collect_sources(info, tolerate_source_changes=False):
     fields = info['issue']['fields']
     ticket = {'key': key, 'url': SITE + '/browse/' + key,
               'summary': fields.get('summary', ''), 'description': fields.get('description'),
-              'comments': [{'id': c['id'], 'body': c.get('body')} for c in comments]}
+              'comments': [{'id': c['id'], 'author': (c.get('author') or {}).get('displayName'),
+                            'created': c.get('created'), 'body': c.get('body')}
+                           for c in comments]}
+    source_issue = dict(info['issue'])
+    source_issue['_source_comments'] = comments
+    source_issue['_source_remotelinks'] = links
+    external_references = collect_upstream_references(source_issue, prs)
     return {'issue_key': key, 'jira': ticket,
             'documentation_only': documentation_only and not prs,
             'implementation_pr_urls': [p['pr']['html_url'] for p in prs],
@@ -752,6 +907,7 @@ def collect_sources(info, tolerate_source_changes=False):
                                        'detail_lookup_complete': development_lookup_complete,
                                        'commit_lookup_complete': development_commit_lookup_complete},
             'development_pr_gap': development_pr_gap,
+            'upstream_references': external_references,
             'source_changed_during_collection': source_changed_during_collection,
             'release': info['release'], 'docs_base': info['base']}
 
@@ -1005,6 +1161,9 @@ def draft_and_build(info, evidence, root):
     sources = {evidence['jira']['url']}
     for pr in evidence['implementation_prs']:
         sources.add(pr['pr']['html_url'])
+    for reference in evidence.get('upstream_references', []):
+        if reference.get('available') and reference.get('content'):
+            sources.add(reference['url'])
     evidence['allowed_claim_sources'] = sorted(sources)
     proposal = validated_model_response(files, evidence, sources,
                                         'Produce a minimal, evidence-backed first draft.')
