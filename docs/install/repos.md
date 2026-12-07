@@ -30,7 +30,7 @@ Data migration is a resource-intensive task. Therefore, we recommend installing 
         $ sudo percona-release enable pcsm release
         ```
 
-    3. Install the package:
+    3. On Ubuntu 26.04, check that the Percona APT repository lists version 1.2.0 of `percona-clustersync-mongodb` for your architecture before you install it. To install the package, run:
 
         ```{.bash data-prompt="$"}
         $ sudo apt install percona-clustersync-mongodb
