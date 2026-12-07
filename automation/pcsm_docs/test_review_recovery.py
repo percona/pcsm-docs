@@ -38,6 +38,48 @@ class Evidence(unittest.TestCase):
         self.assertNotIn('private@example.com', json.dumps(result))
         self.assertNotIn('private link metadata', json.dumps(result))
 
+    def test_documentation_prs_do_not_inflate_implementation_count(self):
+        code_urls = [
+            'https://github.com/percona/percona-clustersync-mongodb/pull/302',
+            'https://github.com/percona/percona-clustersync-mongodb/pull/314',
+        ]
+        docs_url = 'https://github.com/percona/pcsm-docs/pull/129'
+        info = {'issue': {'id': '436', 'key': 'PCSM-436', 'fields': {
+            'summary': 'User-facing feature',
+            'description': 'Implementation: ' + ' '.join(code_urls + [docs_url]),
+            'customfield_10000': (
+                '{"pullrequest":{"overall":{"count":3}},'
+                '"repository":{"overall":{"count":0}}}') }},
+            'release': '1.2.0', 'base': '1.2.0'}
+        prs = {url.rsplit('/', 1)[-1]: {
+            'html_url': url, 'head': {'sha': 'head'}, 'base': {'sha': 'base', 'ref': '1.2.0'},
+            'state': 'closed', 'merged': True, 'changed_files': 0,
+        } for url in code_urls}
+        refs = {
+            ('percona/percona-clustersync-mongodb', '302'),
+            ('percona/percona-clustersync-mongodb', '314'),
+            ('percona/pcsm-docs', '129'),
+        }
+
+        def get_pr(path, *args, **kwargs):
+            number = path.split('/')[1]
+            return copy.deepcopy(prs[number])
+
+        with patch.object(w, 'paged_jira', return_value=[]), \
+                patch.object(w, 'jira', return_value=[]), \
+                patch.object(w, 'development_pull_request_refs', return_value=refs), \
+                patch.object(w, 'development_commits', return_value=[]), \
+                patch.object(w, 'gh', side_effect=get_pr), \
+                patch.object(w, 'gh_pages', return_value=[]):
+            result = w.collect_sources(info)
+
+        self.assertEqual(result['implementation_pr_urls'], code_urls)
+        self.assertEqual(result['development_pr_summary']['reported_count'], 3)
+        self.assertEqual(result['development_pr_summary']['development_panel_resolved_count'], 3)
+        self.assertEqual(result['development_pr_summary']['excluded_documentation_pr_count'], 1)
+        self.assertEqual(result['development_pr_summary']['expected_implementation_count'], 2)
+        self.assertIsNone(result['development_pr_gap'])
+
     def test_ticket_claim_is_allowed_in_both_model_passes(self):
         url = w.SITE + '/browse/PCSM-436'
         evidence = {'jira': {'url': url, 'description': 'User intent'}, 'implementation_prs': []}

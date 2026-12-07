@@ -781,6 +781,7 @@ def collect_sources(info, tolerate_source_changes=False):
     development_reports_prs = development_has_pull_requests(development_summary)
     development_count = development_pull_request_count(development_summary)
     development_commit_total = development_commit_count(development_summary)
+    development_all_refs = set()
     development_refs = set()
     fallback_refs = set()
     development_lookup_complete = not development_reports_prs
@@ -788,10 +789,10 @@ def collect_sources(info, tolerate_source_changes=False):
     development_commit_lookup_complete = not development_reports_prs
     if development_reports_prs:
         try:
-            development_refs = development_pull_request_refs(info['issue']['id'])
-            development_refs = {ref for ref in development_refs if ref[0] != REPO}
+            development_all_refs = development_pull_request_refs(info['issue']['id'])
+            development_refs = {ref for ref in development_all_refs if ref[0] != REPO}
             development_lookup_complete = (
-                development_count is not None and len(development_refs) == development_count)
+                development_count is not None and len(development_all_refs) == development_count)
         except Blocked:
             development_lookup_complete = False
         if not development_lookup_complete:
@@ -854,6 +855,11 @@ def collect_sources(info, tolerate_source_changes=False):
             else:
                 raise ImplementationPRChanged('Implementation PR changed during evidence collection; refreshing source evidence.')
     resolved_pr_count = len(prs)
+    excluded_documentation_pr_count = len(development_all_refs - development_refs)
+    expected_implementation_pr_count = None
+    if development_lookup_complete and development_count is not None:
+        expected_implementation_pr_count = max(
+            0, development_count - excluded_documentation_pr_count)
     development_pr_gap = None
     if development_reports_prs:
         if not development_lookup_complete:
@@ -870,9 +876,11 @@ def collect_sources(info, tolerate_source_changes=False):
             development_pr_gap = (
                 f'Jira reports implementation PR activity, but its total count could not be read. '
                 f'Automation resolved {resolved_pr_count} PRs. Please confirm the complete implementation set.')
-        elif resolved_pr_count != development_count:
+        elif (expected_implementation_pr_count is not None
+              and resolved_pr_count != expected_implementation_pr_count):
             development_pr_gap = (
-                f'Jira reports {development_count} implementation PRs, but automation resolved '
+                f'Jira reports {development_count} linked PRs, including '
+                f'{excluded_documentation_pr_count} documentation-repository PRs; automation resolved '
                 f'{resolved_pr_count} candidates from ticket links and Jira Development. Please identify any '
                 'missing or unrelated PRs and confirm release applicability.')
         if not development_commit_lookup_complete:
@@ -901,7 +909,10 @@ def collect_sources(info, tolerate_source_changes=False):
             'implementation_prs': prs,
             'development_commits': development_commits_evidence,
             'development_pr_summary': {'reported_count': development_count,
+                                       'development_panel_resolved_count': len(development_all_refs),
                                        'resolved_count': resolved_pr_count,
+                                       'excluded_documentation_pr_count': excluded_documentation_pr_count,
+                                       'expected_implementation_count': expected_implementation_pr_count,
                                        'reported_commit_count': development_commit_total,
                                        'resolved_commit_count': len(development_commits_evidence),
                                        'detail_lookup_complete': development_lookup_complete,
