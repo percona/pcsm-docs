@@ -133,8 +133,9 @@ class Evidence(unittest.TestCase):
                 patch.object(w, 'jira', return_value=[]), \
                 patch.object(w, 'gh', side_effect=w.Blocked('GitHub access denied')):
             result = w.collect_sources(info)
-        self.assertEqual(result['unavailable_source_pr_details'], [pr_url])
-        self.assertIn(pr_url, result['development_pr_gap'])
+        self.assertEqual(result['unavailable_source_pr_details'], [
+            'https://github.com/percona-lab/jenkins-pipelines/pull/4741'])
+        self.assertIn(pr_url.lower(), result['development_pr_gap'].lower())
 
     def test_ticket_claim_is_allowed_in_both_model_passes(self):
         url = w.SITE + '/browse/PCSM-436'

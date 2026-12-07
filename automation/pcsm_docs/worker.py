@@ -53,6 +53,10 @@ class ImplementationPRChanged(Blocked):
     """A linked implementation PR changed while documentation was being prepared."""
 
 
+class SourceUnavailable(Blocked):
+    """A linked implementation source could not be retrieved completely."""
+
+
 class ApiError(Blocked):
     def __init__(self, status):
         self.status = status
@@ -871,13 +875,19 @@ def implementation_pr_changed(before, after):
 
 def implementation_pr_evidence(repo, number, discovery_sources, tolerate_source_changes=False):
     """Collect a PR and its complete review evidence from the source repository."""
-    pr = gh('pulls/' + number, source=True, source_repo=repo)
-    files = gh_pages('pulls/' + number + '/files', source=True, source_repo=repo)
+    try:
+        pr = gh('pulls/' + number, source=True, source_repo=repo)
+        files = gh_pages('pulls/' + number + '/files', source=True, source_repo=repo)
+    except Blocked as exc:
+        raise SourceUnavailable(str(exc)) from exc
     for file in files:
         validate_patch(file)
     if len(files) != pr.get('changed_files'):
         raise Blocked('Incomplete implementation PR file list.')
-    commits = gh_pages('pulls/' + number + '/commits', source=True, source_repo=repo)
+    try:
+        commits = gh_pages('pulls/' + number + '/commits', source=True, source_repo=repo)
+    except Blocked as exc:
+        raise SourceUnavailable(str(exc)) from exc
     compact_commits = [{
         'sha': commit.get('sha'),
         'message': (commit.get('commit') or {}).get('message'),
@@ -886,6 +896,13 @@ def implementation_pr_evidence(repo, number, discovery_sources, tolerate_source_
     } for commit in commits]
     test_files = sorted(file['filename'] for file in files
                         if is_supporting_test_file(file.get('filename', '')))
+    try:
+        discussion = gh_pages('issues/' + number + '/comments', source=True, source_repo=repo)
+        reviews = gh_pages('pulls/' + number + '/reviews', source=True, source_repo=repo)
+        inline_comments = gh_pages('pulls/' + number + '/comments', source=True, source_repo=repo)
+        refreshed = gh('pulls/' + number, source=True, source_repo=repo)
+    except Blocked as exc:
+        raise SourceUnavailable(str(exc)) from exc
     evidence = {'repo': repo, 'pr': pr, 'files': files, 'commits': compact_commits,
                 'discovery_sources': discovery_sources,
                 'supporting_tests': {
@@ -893,13 +910,9 @@ def implementation_pr_evidence(repo, number, discovery_sources, tolerate_source_
                     'test_file_patches_included': bool(test_files),
                     'check_run_results_collected': False,
                 },
-                'discussion': without_bot_comments(
-                    gh_pages('issues/' + number + '/comments', source=True, source_repo=repo)),
-                'reviews': without_bot_comments(
-                    gh_pages('pulls/' + number + '/reviews', source=True, source_repo=repo)),
-                'inline_comments': without_bot_comments(
-                    gh_pages('pulls/' + number + '/comments', source=True, source_repo=repo))}
-    refreshed = gh('pulls/' + number, source=True, source_repo=repo)
+                'discussion': without_bot_comments(discussion),
+                'reviews': without_bot_comments(reviews),
+                'inline_comments': without_bot_comments(inline_comments)}
     if implementation_pr_changed(pr, refreshed):
         if not tolerate_source_changes:
             raise ImplementationPRChanged(
@@ -1002,7 +1015,7 @@ def collect_sources(info, tolerate_source_changes=False):
             source_changed_during_collection = source_changed_during_collection or changed
         except ImplementationPRChanged:
             raise
-        except (Blocked, URLError, OSError, ValueError):
+        except (SourceUnavailable, URLError, OSError, ValueError):
             unavailable_source_prs.add(f'https://github.com/{repo}/pull/{number}')
     resolved_pr_count = len(prs)
     excluded_documentation_pr_count = len(documentation_development_refs)
