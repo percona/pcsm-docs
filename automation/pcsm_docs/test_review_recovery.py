@@ -14,6 +14,234 @@ from test_worker import event, FixtureState
 
 
 class Evidence(unittest.TestCase):
+    def setUp(self):
+        w.PUBLIC_SOURCE_REPOSITORIES.clear()
+        w.OMITTED_GITHUB_IDENTIFIERS.clear()
+
+    def verify_public(self, repo):
+        w.PUBLIC_SOURCE_REPOSITORIES[repo.lower()] = True
+        return True
+
+    def test_commit_file_pages_follow_next_link_and_verify_commit_sha(self):
+        repo = 'percona/percona-clustersync-mongodb'
+        sha = 'abcdef7000000000000000000000000000000000'
+        next_url = f'https://api.github.com/repos/{repo}/commits/{sha}?per_page=100&page=2'
+        headers = {'Link': f'<{next_url}>; rel="next"'}
+        first = {'sha': sha, 'files': [{'filename': 'src/a.go'}]}
+        second = {'sha': sha, 'files': [{'filename': 'tests/a_test.go'}]}
+        with patch.object(w, 'api', side_effect=[(first, headers), (second, {})]) as request:
+            detail, files = w.github_commit_file_pages(repo, sha[:7])
+        self.assertEqual(detail, second)
+        self.assertEqual([file['filename'] for file in files], ['src/a.go', 'tests/a_test.go'])
+        self.assertEqual(request.call_count, 2)
+
+    def test_commit_file_pages_reject_a_mismatched_second_page(self):
+        repo = 'percona/percona-clustersync-mongodb'
+        sha = 'abcdef7000000000000000000000000000000000'
+        next_url = f'https://api.github.com/repos/{repo}/commits/{sha}?per_page=100&page=2'
+        with patch.object(w, 'api', side_effect=[
+                ({'sha': sha, 'files': []}, {'Link': f'<{next_url}>; rel="next"'}),
+                ({'sha': '1111111000000000000000000000000000000000', 'files': []}, {})]):
+            with self.assertRaisesRegex(w.Blocked, 'different commit'):
+                w.github_commit_file_pages(repo, sha)
+
+    def test_public_visibility_check_does_not_use_source_token(self):
+        w.PUBLIC_SOURCE_REPOSITORIES.clear()
+        with patch.dict(os.environ, {'PCSM_SOURCE_TOKEN': 'read-token'}), \
+                patch.object(w, 'api', return_value={'private': True}) as request:
+            self.assertFalse(w.public_github_repository('percona/private-product'))
+        self.assertEqual(request.call_args.args[1], '')
+
+    def test_missing_commit_patch_is_a_gap_not_complete_evidence(self):
+        commit = {'repository': 'percona/percona-clustersync-mongodb', 'sha': 'abcdef7',
+                  'url': 'https://github.com/percona/percona-clustersync-mongodb/commit/abcdef7'}
+        detail = {'sha': 'abcdef7000000000000000000000000000000000',
+                  'commit': {'message': 'Change'},
+                  'files': [{'filename': 'src/a.go', 'status': 'modified',
+                             'additions': 1, 'deletions': 1}]}
+        with patch.object(w, 'public_github_repository', side_effect=self.verify_public), \
+                patch.object(w, 'api', return_value=(detail, {})):
+            enriched, gaps, excluded_docs = w.development_commit_details([commit])
+        self.assertEqual(excluded_docs, 0)
+        self.assertFalse(enriched[0]['details_available'])
+        self.assertNotIn('patch', enriched[0]['files'][0])
+        self.assertEqual(enriched[0]['files'][0]['evidence_status'], 'missing_patch')
+        self.assertEqual(len(gaps), 1)
+
+    def test_commit_file_api_cap_without_next_page_is_incomplete(self):
+        repo = 'percona/percona-clustersync-mongodb'
+        sha = 'abcdef7000000000000000000000000000000000'
+        page = {'sha': sha, 'files': [{'filename': f'file-{index}.go'} for index in range(300)]}
+        with patch.object(w, 'api', return_value=(page, {})):
+            with self.assertRaisesRegex(w.Blocked, 'API file cap'):
+                w.github_commit_file_pages(repo, sha)
+
+    def test_documentation_only_commit_cannot_bypass_implementation_guard(self):
+        docs_commit = {'repository': 'percona/pcsm-docs', 'repository_supported': True,
+                       'sha': 'abcdef7', 'url': 'https://github.com/percona/pcsm-docs/commit/abcdef7'}
+        info = {'issue': {'id': '436', 'key': 'PCSM-436', 'fields': {
+            'summary': 'User-facing feature', 'description': None,
+            'customfield_10000': '{"repository":{"overall":{"count":1}}}'}},
+            'release': '1.2.0', 'base': '1.2.0'}
+        with patch.object(w, 'paged_jira', return_value=[]), patch.object(w, 'jira', return_value=[]), \
+                patch.object(w, 'development_commits', return_value=[docs_commit]), \
+                patch.object(w, 'api') as api:
+            with self.assertRaisesRegex(w.Blocked, 'No implementation PR'):
+                w.collect_sources(info)
+            api.assert_not_called()
+
+    def test_private_pr_identifiers_are_omitted_from_public_evidence(self):
+        private_url = 'https://github.com/percona/private-product/pull/73'
+        public_url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
+        info = {'issue': {'key': 'PCSM-436', 'fields': {
+            'summary': 'User-facing feature',
+            'description': f'{private_url} percona/private-product#73 {public_url}'}},
+            'release': '1.2.0', 'base': '1.2.0'}
+
+        def visibility(repo):
+            value = repo == 'percona/percona-clustersync-mongodb'
+            w.PUBLIC_SOURCE_REPOSITORIES[repo] = value
+            return value
+
+        evidence = {'repo': 'percona/percona-clustersync-mongodb',
+                    'pr': {'html_url': public_url, 'title': 'Public feature', 'body': ''},
+                    'files': [], 'commits': [], 'discussion': [], 'reviews': [], 'inline_comments': []}
+        with patch.object(w, 'paged_jira', return_value=[]), patch.object(w, 'jira', return_value=[]), \
+                patch.object(w, 'public_github_repository', side_effect=visibility), \
+                patch.object(w, 'implementation_pr_evidence', return_value=(evidence, False)):
+            result = w.collect_sources(info)
+        serialized = json.dumps(result)
+        self.assertNotIn('private-product', serialized)
+        self.assertNotIn(private_url, serialized)
+        self.assertNotIn('#73', serialized)
+        self.assertIn(public_url, serialized)
+        self.assertIn('visibility could not be verified', result['development_pr_gap'])
+
+    def test_upstream_links_preserve_parentheses_and_prioritize_jira(self):
+        jira_url = 'https://docs.percona.com/platform/guide(topic).html'
+        comment_url = 'https://docs.python.org/3/library/pathlib.html'
+        pr_url = 'https://docs.docker.com/reference/containers/example/'
+        patch_only = 'https://docs.python.org/3/library/must-not-be-read.html'
+        issue = {'fields': {'description': f'[Guide]({jira_url})'},
+                 '_source_comments': [{'body': comment_url}],
+                 '_source_remotelinks': []}
+        prs = [{'pr': {'title': 'Feature', 'body': pr_url}, 'discussion': [], 'reviews': [],
+                'inline_comments': [],
+                'files': [{'patch': patch_only}]}]
+
+        def fetch(url, **kwargs):
+            return {'url': url, 'available': True, 'content': 'source'}
+
+        with patch.object(w, 'public_upstream_reference', side_effect=fetch):
+            refs = w.collect_upstream_references(issue, prs)
+        self.assertEqual([ref['url'] for ref in refs], [jira_url, comment_url, pr_url])
+
+    def test_github_pages_are_not_approved_upstream_documentation(self):
+        parts = w.urlsplit('https://github.com/percona/product/blob/main/docs/setup.md')
+        self.assertFalse(w.approved_upstream_url(parts))
+        self.assertEqual(w.public_upstream_reference(
+            'https://github.com/percona/product/blob/main/docs/setup.md')['status'], 'host_not_approved')
+
+    def test_live_pcsm_manual_is_not_used_for_release_specific_claims(self):
+        url = 'https://docs.percona.com/pcsm/install.html'
+        self.assertEqual(w.public_upstream_reference(url)['status'], 'product_manual_uses_release_checkout')
+
+    def test_malformed_upstream_html_becomes_unavailable_reference(self):
+        class Response:
+            headers = {'Content-Type': 'text/html'}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size):
+                return b'<html>broken'
+
+        class Opener:
+            def open(self, *args, **kwargs):
+                return Response()
+
+        class BrokenParser:
+            def feed(self, text):
+                raise ValueError('malformed document')
+
+        with patch.object(w, 'build_opener', return_value=Opener()), \
+                patch.object(w, 'ReferenceText', BrokenParser):
+            ref = w.public_upstream_reference('https://docs.python.org/3/library/pathlib.html')
+        self.assertEqual(ref['status'], 'malformed_html')
+        self.assertFalse(ref['available'])
+
+    def test_budget_trim_removes_source_from_citation_allowlist(self):
+        url = 'https://docs.python.org/3/library/pathlib.html'
+        evidence = {'upstream_references': [{'url': url, 'available': True, 'content': 'x' * 500_100}]}
+        allowed = {url, 'https://perconadev.atlassian.net/browse/PCSM-436'}
+        w.trim_optional_upstream_content(evidence, allowed)
+        ref = evidence['upstream_references'][0]
+        self.assertNotIn('content', ref)
+        self.assertEqual(ref['status'], 'content_budget_exceeded')
+        self.assertNotIn(url, allowed)
+
+    def test_invalid_proposal_correction_uses_trimmed_evidence_and_sources(self):
+        url = 'https://docs.python.org/3/library/pathlib.html'
+        jira_url = 'https://perconadev.atlassian.net/browse/PCSM-436'
+        evidence = {'jira': {'url': jira_url}, 'allowed_claim_sources': [jira_url, url],
+                    'upstream_references': [{'url': url, 'available': True, 'content': 'x' * 500_100}]}
+        allowed = {jira_url, url}
+        invalid = {'blocker': '', 'summary': 'Draft', 'edits': [
+            {'path': 'docs/start.md', 'old': 'Old.', 'new': 'New.'}],
+            'claims': [{'claim': 'Feature', 'source': url, 'locator': 'Page'}],
+            'clarifications': []}
+        corrected = copy.deepcopy(invalid)
+        corrected['claims'][0]['source'] = jira_url
+
+        def model_response(payload, *args, **kwargs):
+            if isinstance(payload, dict) and 'invalid_proposal' in payload:
+                ref = payload['evidence']['upstream_references'][0]
+                self.assertEqual(ref['status'], 'content_budget_exceeded')
+                self.assertNotIn(url, payload['evidence']['allowed_claim_sources'])
+                self.assertNotIn(url, allowed)
+                return corrected
+            return invalid
+
+        with patch.object(w, 'model_response', side_effect=model_response):
+            result = w.validated_model_response({'docs/start.md': 'Old.'}, evidence, allowed, 'Draft')
+        self.assertEqual(result, corrected)
+
+    def test_identical_commit_patch_is_removed_only_when_already_in_pr(self):
+        patch_text = '@@ -1 +1 @@\n-old\n+new'
+        prs = [{'repo': 'percona/percona-clustersync-mongodb', 'files': [
+            {'filename': 'src/a.go', 'patch': patch_text}]}]
+        commits = [{'repository': 'percona/percona-clustersync-mongodb', 'sha': 'abcdef7',
+                    'files': [{'filename': 'src/a.go', 'patch': patch_text},
+                              {'filename': 'src/b.go', 'patch': patch_text}]}]
+        result = w.deduplicate_commit_patches(prs, commits)
+        self.assertNotIn('patch', result[0]['files'][0])
+        self.assertTrue(result[0]['files'][0]['patch_represented_by_pr'])
+        self.assertEqual(result[0]['files'][1]['patch'], patch_text)
+
+    def test_commit_needs_merged_pr_into_selected_release_for_applicability(self):
+        commit_sha = 'abcdef7'
+        prs = [
+            {'repo': 'percona/percona-clustersync-mongodb',
+             'pr': {'merged': True, 'base': {'ref': '1.2.0'}},
+             'commits': [{'sha': 'abcdef7000000000000000000000000000000000'}]},
+            {'repo': 'percona/percona-clustersync-mongodb',
+             'pr': {'merged': True, 'base': {'ref': 'main'}},
+             'commits': [{'sha': '1234567000000000000000000000000000000000'}]},
+            {'repo': 'percona/other-repo',
+             'pr': {'merged': True, 'base': {'ref': '1.2.0'}},
+             'commits': [{'sha': '7654321000000000000000000000000000000000'}]},
+        ]
+        commits = [{'repository': 'percona/percona-clustersync-mongodb', 'sha': commit_sha},
+                   {'repository': 'percona/percona-clustersync-mongodb', 'sha': '1234567'},
+                   {'repository': 'percona/percona-clustersync-mongodb', 'sha': '7654321'}]
+        result = w.mark_commit_release_applicability(prs, commits, '1.2.0')
+        self.assertEqual(result[0]['release_applicability'], 'verified_by_merged_release_pr')
+        self.assertEqual(result[1]['release_applicability'], 'unverified')
+        self.assertEqual(result[2]['release_applicability'], 'unverified')
+
     def test_ticket_requirements_and_comment_context_are_model_evidence(self):
         url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
         description = {'type': 'doc', 'content': [{'type': 'text', 'text': 'Acceptance criteria: ' + url}]}
@@ -28,6 +256,7 @@ class Evidence(unittest.TestCase):
                 'id': '123', 'body': comment_body, 'created': '2026-12-06T14:30:00.000+0000',
                 'author': {'displayName': 'Engineer', 'emailAddress': 'private@example.com'}}]), \
                 patch.object(w, 'jira', return_value=[{'object': {'url': url, 'title': 'private link metadata'}}]), \
+                patch.object(w, 'public_github_repository', side_effect=self.verify_public), \
                 patch.object(w, 'gh', return_value=pr), \
                 patch.object(w, 'gh_pages', side_effect=[[file], [], [], [], []]):
             result = w.collect_sources(info)
@@ -71,7 +300,7 @@ class Evidence(unittest.TestCase):
             'html_url': commit['url'],
             'commit': {'message': 'Add Ubuntu 26.04 package builds'},
             'files': [{'filename': 'Jenkinsfile', 'status': 'modified', 'additions': 4,
-                       'deletions': 1, 'patch': '@@ -1 +1 @@\n-old\n+new'}],
+                       'deletions': 1, 'patch': '@@ -1 +1,4 @@\n-old\n+new1\n+new2\n+new3\n+new4'}],
         }
 
         def get_pr(path, *args, **kwargs):
@@ -84,6 +313,8 @@ class Evidence(unittest.TestCase):
                 patch.object(w, 'jira', return_value=[]), \
                 patch.object(w, 'development_pull_request_refs', return_value=refs), \
                 patch.object(w, 'development_commits', return_value=[commit]), \
+                patch.object(w, 'public_github_repository', side_effect=self.verify_public), \
+                patch.object(w, 'api', return_value=(copy.deepcopy(commit_detail), {})), \
                 patch.object(w, 'gh', side_effect=get_pr), \
                 patch.object(w, 'gh_pages', return_value=[]):
             result = w.collect_sources(info)
@@ -95,9 +326,10 @@ class Evidence(unittest.TestCase):
         self.assertEqual(result['development_pr_summary']['expected_implementation_count'], 3)
         self.assertTrue(result['development_commits'][0]['details_available'])
         self.assertEqual(result['development_commits'][0]['files'][0]['filename'], 'Jenkinsfile')
-        self.assertEqual(result['development_commits'][0]['files'][0]['patch'], '@@ -1 +1 @@\n-old\n+new')
+        self.assertEqual(result['development_commits'][0]['files'][0]['patch'],
+                         '@@ -1 +1,4 @@\n-old\n+new1\n+new2\n+new3\n+new4')
         self.assertEqual(result['unavailable_development_commit_details'], [])
-        self.assertIsNone(result['development_pr_gap'])
+        self.assertIn('release applicability', result['development_pr_gap'])
 
     def test_development_panel_reads_percona_lab_pull_requests_and_commits(self):
         pr_url = 'https://github.com/Percona-Lab/jenkins-pipelines/pull/4741'
@@ -115,11 +347,15 @@ class Evidence(unittest.TestCase):
         self.assertEqual(commits[0]['url'], commit_url)
         api_commit = {'sha': 'abcdef7000000000000000000000000000000000',
                       'commit': {'message': 'Add Ubuntu package build'},
-                      'files': [{'filename': 'Jenkinsfile', 'patch': '@@ -1 +1 @@'}]}
-        with patch.object(w, 'gh', return_value=api_commit) as github:
-            enriched, gaps = w.development_commit_details(commits)
-        github.assert_called_once_with('commits/abcdef7', source=True,
-                                      source_repo='percona-lab/jenkins-pipelines')
+                      'files': [{'filename': 'Jenkinsfile', 'status': 'modified',
+                                 'additions': 1, 'deletions': 1,
+                                 'patch': '@@ -1 +1 @@\n-old\n+new'}]}
+        with patch.object(w, 'public_github_repository', side_effect=self.verify_public), \
+                patch.object(w, 'api', return_value=(api_commit, {})) as github:
+            enriched, gaps, excluded_docs = w.development_commit_details(commits)
+        self.assertEqual(excluded_docs, 0)
+        self.assertEqual(github.call_args.args[0],
+                         'https://api.github.com/repos/percona-lab/jenkins-pipelines/commits/abcdef7?per_page=100&page=1')
         self.assertTrue(enriched[0]['details_available'])
         self.assertEqual(enriched[0]['files'][0]['filename'], 'Jenkinsfile')
         self.assertEqual(gaps, [])
@@ -131,6 +367,7 @@ class Evidence(unittest.TestCase):
             'release': '1.2.0', 'base': '1.2.0'}
         with patch.object(w, 'paged_jira', return_value=[]), \
                 patch.object(w, 'jira', return_value=[]), \
+                patch.object(w, 'public_github_repository', side_effect=self.verify_public), \
                 patch.object(w, 'gh', side_effect=w.Blocked('GitHub access denied')):
             result = w.collect_sources(info)
         self.assertEqual(result['unavailable_source_pr_details'], [
@@ -139,7 +376,10 @@ class Evidence(unittest.TestCase):
 
     def test_ticket_claim_is_allowed_in_both_model_passes(self):
         url = w.SITE + '/browse/PCSM-436'
+        commit_url = 'https://github.com/percona/percona-clustersync-mongodb/commit/abcdef7'
         evidence = {'jira': {'url': url, 'description': 'User intent'}, 'implementation_prs': []}
+        evidence['development_commits'] = [{'url': commit_url, 'details_available': True,
+                                            'release_applicability': 'unverified'}]
         proposal = {'blocker': '', 'edits': [{'path': 'docs/start.md', 'old': 'Old.', 'new': 'New.'}],
                     'claims': [{'claim': 'Intent', 'source': url, 'locator': 'Description: acceptance criteria'}]}
         with tempfile.TemporaryDirectory() as directory:
@@ -154,6 +394,27 @@ class Evidence(unittest.TestCase):
             for payload in [model.call_args_list[0].args[0], model.call_args_list[1].args[0]['sources']]:
                 self.assertEqual(payload['jira']['description'], 'User intent')
                 self.assertIn(url, payload['allowed_claim_sources'])
+                self.assertNotIn(commit_url, payload['allowed_claim_sources'])
+
+    def test_commits_tab_timeout_does_not_discard_complete_pr_evidence(self):
+        pr_url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
+        info = {'issue': {'id': '436', 'key': 'PCSM-436', 'fields': {
+            'summary': 'Feature', 'description': pr_url,
+            'customfield_10000': '{"pullrequest":{"overall":{"count":1}},'
+                                 '"repository":{"overall":{"count":1}}}'}},
+            'release': '1.2.0', 'base': '1.2.0'}
+        pr_evidence = {'repo': 'percona/percona-clustersync-mongodb',
+                       'pr': {'html_url': pr_url, 'title': 'Feature', 'body': ''},
+                       'files': [], 'commits': [], 'discussion': [], 'reviews': [], 'inline_comments': []}
+        with patch.object(w, 'paged_jira', return_value=[]), patch.object(w, 'jira', return_value=[]), \
+                patch.object(w, 'development_pull_request_refs', return_value={
+                    ('percona/percona-clustersync-mongodb', '302')}), \
+                patch.object(w, 'development_commits', side_effect=OSError('temporary timeout')), \
+                patch.object(w, 'public_github_repository', side_effect=self.verify_public), \
+                patch.object(w, 'implementation_pr_evidence', return_value=(pr_evidence, False)):
+            result = w.collect_sources(info)
+        self.assertEqual(len(result['implementation_prs']), 1)
+        self.assertIn('automation read 0 linked commit records', result['development_pr_gap'])
 
 
 class EditorialPolicy(unittest.TestCase):

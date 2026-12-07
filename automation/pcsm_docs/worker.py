@@ -21,7 +21,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 SITE = 'https://perconadev.atlassian.net'
@@ -35,14 +35,29 @@ LOCK_VERIFY_ATTEMPTS = 5
 LOCK_VERIFY_DELAY_SECONDS = 1
 AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
 IGNORE_EXISTING_PR_LABEL = 'pcsm-docs-ignore-existing'
-UPSTREAM_REFERENCE_HOSTS = (
-    'percona.com', 'mongodb.com', 'ubuntu.com', 'debian.org', 'golang.org',
-    'go.dev', 'kubernetes.io', 'docker.com', 'python.org', 'pypa.io', 'github.com',
-)
+UPSTREAM_REFERENCE_PATHS = {
+    'docs.percona.com': ('/',),
+    'www.mongodb.com': ('/docs/',),
+    'documentation.ubuntu.com': ('/',),
+    'help.ubuntu.com': ('/',),
+    'www.debian.org': ('/doc/',),
+    'go.dev': ('/doc/',),
+    'pkg.go.dev': ('/',),
+    'kubernetes.io': ('/docs/',),
+    'docs.docker.com': ('/',),
+    'docs.python.org': ('/',),
+    'packaging.python.org': ('/',),
+}
+EXCLUDED_UPSTREAM_PATHS = ('/pcsm/', '/percona-clustersync-mongodb/', '/percona-clustersync-for-mongodb/')
 MAX_UPSTREAM_REFERENCES = 10
-MAX_UPSTREAM_REFERENCE_BYTES = 200_000
+MAX_UPSTREAM_REFERENCE_BYTES = 30_000
+MAX_UPSTREAM_REFERENCE_TOTAL_BYTES = 100_000
+MAX_UPSTREAM_REFERENCE_SECONDS = 60
+MAX_MODEL_INPUT_CHARS = 500_000
 TARGETS = {'10045': 'In QA', '10043': 'In Doc'}
 BOARD_ID = 141
+PUBLIC_SOURCE_REPOSITORIES = {}
+OMITTED_GITHUB_IDENTIFIERS = set()
 
 
 class Blocked(Exception):
@@ -75,7 +90,7 @@ def required(name):
     return value
 
 
-def api(url, token, method='GET', body=None, basic=False):
+def api(url, token, method='GET', body=None, basic=False, return_headers=False, timeout=180):
     headers = {'Accept': 'application/json', 'User-Agent': 'pcsm-docs-event-worker'}
     if token:
         headers['Authorization'] = ('Basic ' if basic else 'Bearer ') + token
@@ -84,11 +99,12 @@ def api(url, token, method='GET', body=None, basic=False):
         data = json.dumps(body).encode()
         headers['Content-Type'] = 'application/json'
     try:
-        with build_opener(NoRedirect).open(Request(url, data, headers, method=method), timeout=180) as r:
+        with build_opener(NoRedirect).open(Request(url, data, headers, method=method), timeout=timeout) as r:
             payload = r.read(2_000_001)
             if len(payload) > 2_000_000:
                 raise Blocked('API evidence exceeds safe size; manual review required.')
-            return json.loads(payload) if payload else {}
+            result = json.loads(payload) if payload else {}
+            return (result, r.headers) if return_headers else result
     except HTTPError as exc:
         raise ApiError(exc.code) from None
 
@@ -146,6 +162,58 @@ def gh(path, method='GET', body=None, source=False, source_repo=None):
             raise Blocked('Implementation PR repository is outside the approved Percona source organizations.')
     token = os.environ.get('PCSM_SOURCE_TOKEN', '') if source else required('GH_TOKEN')
     return api(f'https://api.github.com/repos/{repo}/{path}', token, method, body)
+
+
+def public_github_repository(repo):
+    """Verify public visibility through GitHub without using the source token."""
+    repo = normalize_github_repo(repo)
+    if not repo:
+        return False
+    if repo not in PUBLIC_SOURCE_REPOSITORIES:
+        try:
+            result = api(f'https://api.github.com/repos/{repo}', '', timeout=20)
+        except (Blocked, URLError, OSError, ValueError):
+            result = None
+        PUBLIC_SOURCE_REPOSITORIES[repo] = (
+            isinstance(result, dict) and result.get('private') is False)
+    return PUBLIC_SOURCE_REPOSITORIES[repo]
+
+
+def sanitize_unverified_github_links(value):
+    """Remove GitHub links unless an unauthenticated lookup verified public access."""
+    if isinstance(value, str):
+        pattern = re.compile(r'https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)(?:/[^\s<>"\']*)?', re.I)
+
+        def replace(match):
+            repo = normalize_github_repo(match.group(1))
+            if repo and PUBLIC_SOURCE_REPOSITORIES.get(repo) is True:
+                return match.group(0)
+            if repo:
+                OMITTED_GITHUB_IDENTIFIERS.add(repo)
+                path = urlsplit(match.group(0)).path
+                pr_match = re.search(r'/pull/([1-9][0-9]*)', path, re.I)
+                commit_match = re.search(r'/commit/([0-9a-fA-F]{7,64})', path, re.I)
+                if pr_match:
+                    OMITTED_GITHUB_IDENTIFIERS.add(f'{repo}#{pr_match.group(1)}')
+                    OMITTED_GITHUB_IDENTIFIERS.add(f'{repo}/pull/{pr_match.group(1)}')
+                if commit_match:
+                    OMITTED_GITHUB_IDENTIFIERS.add(commit_match.group(1))
+            return '[source link omitted]'
+
+        text = pattern.sub(replace, value)
+        for identifier in sorted(OMITTED_GITHUB_IDENTIFIERS, key=len, reverse=True):
+            if '/' in identifier:
+                text = re.sub(r'(?<![A-Za-z0-9_.-])' + re.escape(identifier) + r'(?![A-Za-z0-9_.-])',
+                              '[source omitted]', text, flags=re.I)
+            elif re.fullmatch(r'[0-9a-fA-F]{7,64}', identifier):
+                text = re.sub(r'(?<![0-9a-fA-F])' + re.escape(identifier) + r'(?![0-9a-fA-F])',
+                              '[source omitted]', text, flags=re.I)
+        return text
+    if isinstance(value, list):
+        return [sanitize_unverified_github_links(item) for item in value]
+    if isinstance(value, dict):
+        return {key: sanitize_unverified_github_links(item) for key, item in value.items()}
+    return value
 
 
 def development_pull_request_count(value):
@@ -274,47 +342,178 @@ def development_commits(issue_id):
     return commits
 
 
+def github_commit_file_pages(repo, sha):
+    """Fetch every file page for one commit and verify each page belongs to that commit."""
+    repo = normalize_source_repo(repo)
+    if not repo or not re.fullmatch(r'[0-9a-fA-F]{7,64}', str(sha or '')):
+        raise Blocked('Jira commit identity is invalid.')
+    token = os.environ.get('PCSM_SOURCE_TOKEN', '')
+    url = f'https://api.github.com/repos/{repo}/commits/{sha}?per_page=100&page=1'
+    files = []
+    seen_urls = set()
+    expected_sha = str(sha).lower()
+    for _ in range(100):
+        if url in seen_urls:
+            raise Blocked('GitHub commit file pagination repeated a page.')
+        seen_urls.add(url)
+        result, headers = api(url, token, return_headers=True)
+        actual_sha = str(result.get('sha') or '').lower() if isinstance(result, dict) else ''
+        if not actual_sha or not (actual_sha.startswith(expected_sha) or expected_sha.startswith(actual_sha)):
+            raise Blocked('GitHub commit file page returned a different commit.')
+        page_files = result.get('files') if isinstance(result, dict) else None
+        if not isinstance(page_files, list):
+            raise Blocked('GitHub commit response did not include file details.')
+        files.extend(page_files)
+        links = re.findall(r'<([^>]+)>\s*;\s*rel="?next"?', headers.get('Link', ''), flags=re.I)
+        if not links:
+            if len(files) >= 300:
+                raise Blocked('GitHub commit file response reached the API file cap without a next page.')
+            return result, files
+        next_url = links[0]
+        try:
+            parts = urlsplit(next_url)
+            query = parse_qs(parts.query, strict_parsing=True)
+            page_values = query.get('page', [])
+            per_page_values = query.get('per_page', [])
+            page = int(page_values[0]) if len(page_values) == 1 else 0
+            linked_sha = re.fullmatch(r'/repos/' + re.escape(repo) + r'/commits/([0-9a-fA-F]{7,64})', parts.path)
+        except (ValueError, TypeError):
+            raise Blocked('GitHub commit file pagination returned an invalid link.') from None
+        if (parts.scheme != 'https' or parts.netloc.lower() != 'api.github.com'
+                or not linked_sha or page < 2 or set(query) != {'page', 'per_page'}
+                or len(per_page_values) != 1 or per_page_values[0] != '100'
+                or not (linked_sha.group(1).lower().startswith(expected_sha)
+                        or expected_sha.startswith(linked_sha.group(1).lower()))):
+            raise Blocked('GitHub commit file pagination returned an unexpected link.')
+        url = next_url
+    raise Blocked('GitHub commit file pagination exceeded the safety limit.')
+
+
 def development_commit_details(commits):
-    """Fetch commit patches for Jira-linked commits from approved GitHub organizations."""
+    """Fetch public commit patches and omit documentation-repository commits."""
     enriched = []
     gaps = []
+    excluded_documentation = 0
     for source_commit in commits:
         commit = dict(source_commit)
         source_url = development_commit_source(commit)
         repo = normalize_source_repo(commit.get('repository'))
+        if repo == REPO:
+            excluded_documentation += 1
+            continue
         if not source_url or not repo:
-            commit['details_available'] = False
-            gaps.append({'repository': commit.get('repository'), 'sha': commit.get('sha'),
-                         'url': None})
-            enriched.append(commit)
+            if commit.get('repository'):
+                OMITTED_GITHUB_IDENTIFIERS.add(str(commit['repository']))
+            if commit.get('sha'):
+                OMITTED_GITHUB_IDENTIFIERS.add(str(commit['sha']))
+            gaps.append({'details_available': False})
+            continue
+        if not public_github_repository(repo):
+            OMITTED_GITHUB_IDENTIFIERS.update({repo, str(commit.get('sha') or '')})
+            gaps.append({'details_available': False})
             continue
         try:
-            detail = gh('commits/' + str(commit['sha']), source=True, source_repo=repo)
+            detail, github_files = github_commit_file_pages(repo, str(commit['sha']))
         except (Blocked, URLError, OSError, ValueError):
-            detail = None
+            detail, github_files = None, None
         detail_sha = str(detail.get('sha') or '').lower() if isinstance(detail, dict) else ''
         source_sha = str(commit.get('sha') or '').lower()
         if (not isinstance(detail, dict) or not detail_sha
                 or not (detail_sha.startswith(source_sha) or source_sha.startswith(detail_sha))
-                or not isinstance(detail.get('files'), list)):
-            commit['details_available'] = False
-            gaps.append({'repository': repo, 'sha': commit.get('sha'), 'url': source_url})
-            enriched.append(commit)
+                or not isinstance(github_files, list)):
+            gaps.append({'details_available': False, 'repository': repo,
+                         'sha': commit.get('sha'), 'url': source_url})
             continue
-        github_files = detail['files']
         commit_data = detail.get('commit') if isinstance(detail.get('commit'), dict) else {}
         commit['jira_message'] = commit.get('message')
         commit['jira_files'] = commit.get('files', [])
         commit['message'] = commit_data.get('message') or commit.get('message')
-        commit['files'] = [{key: file.get(key) for key in ('filename', 'status', 'additions', 'deletions', 'patch')
-                            if key in file}
-                           for file in github_files if isinstance(file, dict)]
+        validated_files = []
+        patch_complete = True
+        for file in github_files:
+            if not isinstance(file, dict):
+                patch_complete = False
+                continue
+            compact = {key: file.get(key) for key in ('filename', 'status', 'additions', 'deletions', 'patch')
+                       if key in file}
+            try:
+                validate_patch(compact)
+            except Blocked:
+                patch_complete = False
+                compact.pop('patch', None)
+                additions, deletions = compact.get('additions'), compact.get('deletions')
+                if isinstance(file.get('patch'), str):
+                    compact['evidence_status'] = 'invalid_or_truncated_patch'
+                elif additions == 0 and deletions == 0:
+                    compact['evidence_status'] = 'binary_or_metadata_only'
+                else:
+                    compact['evidence_status'] = 'missing_patch'
+            validated_files.append(compact)
+        commit['files'] = validated_files
         commit['supporting_test_files'] = sorted(
             file['filename'] for file in commit['files']
             if file.get('filename') and is_supporting_test_file(file['filename']))
-        commit['details_available'] = True
+        commit['details_available'] = patch_complete and bool(validated_files)
+        commit['release_applicability'] = 'unverified'
+        if not commit['details_available']:
+            gaps.append({'details_available': False, 'repository': repo,
+                         'sha': commit.get('sha'), 'url': source_url})
         enriched.append(commit)
-    return enriched, gaps
+    return enriched, gaps, excluded_documentation
+
+
+def deduplicate_commit_patches(prs, commits):
+    """Drop only byte-identical commit patches already represented in PR evidence."""
+    pr_patches = {}
+    for item in prs:
+        repo = normalize_github_repo(item.get('repo'))
+        for file in item.get('files', []):
+            patch = file.get('patch')
+            filename = file.get('filename')
+            if repo and filename and isinstance(patch, str):
+                pr_patches.setdefault((repo, filename), set()).add(patch)
+    seen = set()
+    for commit in commits:
+        repo = normalize_github_repo(commit.get('repository'))
+        for file in commit.get('files', []):
+            patch = file.get('patch')
+            filename = file.get('filename')
+            if not repo or not filename or not isinstance(patch, str):
+                continue
+            key = (repo, filename, patch)
+            if patch in pr_patches.get((repo, filename), set()):
+                file.pop('patch', None)
+                file['patch_represented_by_pr'] = True
+            elif key in seen:
+                file.pop('patch', None)
+                file['duplicate_commit_patch'] = True
+            else:
+                seen.add(key)
+    return commits
+
+
+def mark_commit_release_applicability(prs, commits, release):
+    """Verify commit applicability only through a merged PR into the release branch."""
+    merged_release_commits = set()
+    for item in prs:
+        pr = item.get('pr') or {}
+        repo = normalize_github_repo(item.get('repo'))
+        if pr.get('merged') is not True or (pr.get('base') or {}).get('ref') != release:
+            continue
+        if repo:
+            merged_release_commits.update(
+                (repo, str(commit.get('sha')).lower())
+                for commit in item.get('commits', []) if commit.get('sha'))
+    for commit in commits:
+        repo = normalize_github_repo(commit.get('repository'))
+        sha = str(commit.get('sha') or '').lower()
+        commit['release_applicability'] = (
+            'verified_by_merged_release_pr'
+            if repo and sha and any(pr_repo == repo and
+                                    (pr_sha.startswith(sha) or sha.startswith(pr_sha))
+                                    for pr_repo, pr_sha in merged_release_commits)
+            else 'unverified')
+    return commits
 
 
 def development_pull_request_numbers(key):
@@ -757,93 +956,156 @@ class ReferenceText(HTMLParser):
             self.parts.append(data.strip())
 
 
-def public_upstream_reference(url):
-    """Fetch only explicit HTTPS links on known public documentation domains."""
+def approved_upstream_url(parts):
+    """Allow only official documentation hosts and documentation paths."""
+    host = (parts.hostname or '').lower().rstrip('.')
+    prefixes = UPSTREAM_REFERENCE_PATHS.get(host, ())
+    path = parts.path or '/'
+    return (any(path.startswith(prefix) for prefix in prefixes)
+            and not any(path.startswith(prefix) for prefix in EXCLUDED_UPSTREAM_PATHS))
+
+
+def public_upstream_reference(url, deadline=None, remaining_bytes=None):
+    """Fetch one bounded upstream page without credentials or redirects."""
     try:
         parts = urlsplit(url)
         host = (parts.hostname or '').lower().rstrip('.')
         port = parts.port
     except ValueError:
-        return {'url': url, 'available': False, 'status': 'invalid_url'}
+        return {'url': None, 'available': False, 'status': 'invalid_url'}
+    safe_netloc = host + (f':{port}' if port not in (None, 443) else '')
+    safe_url = urlunsplit((parts.scheme, safe_netloc, parts.path, '', parts.fragment))
+    product_manual = (host in UPSTREAM_REFERENCE_PATHS and any(
+        (parts.path or '/').startswith(prefix) for prefix in EXCLUDED_UPSTREAM_PATHS))
+    if product_manual:
+        return {'url': safe_url, 'available': False, 'status': 'product_manual_uses_release_checkout'}
     if (parts.scheme != 'https' or not host or parts.username or parts.password
             or port not in (None, 443) or parts.query):
-        return {'url': url, 'available': False, 'status': 'not_fetched'}
-    approved = any(host == domain or host.endswith('.' + domain)
-                   for domain in UPSTREAM_REFERENCE_HOSTS)
-    if not approved:
-        return {'url': url, 'available': False, 'status': 'host_not_approved'}
-    fetch_url = urlunsplit((parts.scheme, parts.netloc, parts.path, '', ''))
+        if not approved_upstream_url(parts):
+            return {'url': None, 'available': False, 'status': 'host_not_approved'}
+        return {'url': safe_url, 'available': False, 'status': 'not_fetched'}
+    if not approved_upstream_url(parts):
+        return {'url': None, 'available': False, 'status': 'host_not_approved'}
+    budget = min(MAX_UPSTREAM_REFERENCE_BYTES, remaining_bytes or MAX_UPSTREAM_REFERENCE_BYTES)
+    if budget <= 0 or (deadline is not None and deadline <= time.monotonic()):
+        return {'url': safe_url, 'available': False, 'status': 'batch_deadline_or_budget_exceeded'}
+    fetch_url = safe_url
     request = Request(fetch_url, headers={
         'Accept': 'text/html, text/plain, text/markdown, application/json',
         'User-Agent': 'pcsm-docs-event-worker',
     })
     try:
-        with build_opener(NoRedirect).open(request, timeout=20) as response:
+        reference_deadline = min(deadline, time.monotonic() + 15) if deadline is not None else time.monotonic() + 15
+        remaining = max(0.1, reference_deadline - time.monotonic())
+        with build_opener(NoRedirect).open(request, timeout=remaining) as response:
             content_type = response.headers.get('Content-Type', '').split(';', 1)[0].lower()
             if content_type not in {'text/html', 'text/plain', 'text/markdown', 'application/json'}:
-                return {'url': url, 'available': False, 'status': 'unsupported_content_type'}
-            raw = response.read(MAX_UPSTREAM_REFERENCE_BYTES + 1)
-            if len(raw) > MAX_UPSTREAM_REFERENCE_BYTES:
-                return {'url': url, 'available': False, 'status': 'content_too_large'}
+                return {'url': safe_url, 'available': False, 'status': 'unsupported_content_type'}
+            if hasattr(response, 'read1'):
+                chunks = []
+                total = 0
+                while total <= budget:
+                    read_deadline = min(reference_deadline, deadline) if deadline is not None else reference_deadline
+                    timeout = read_deadline - time.monotonic()
+                    if timeout <= 0:
+                        return {'url': safe_url, 'available': False, 'status': 'batch_deadline_exceeded'}
+                    try:
+                        response.fp.raw._sock.settimeout(timeout)
+                    except (AttributeError, OSError):
+                        pass
+                    chunk = response.read1(min(8192, budget + 1 - total))
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    total += len(chunk)
+                raw = b''.join(chunks)
+            else:
+                raw = response.read(budget + 1)
+            if len(raw) > budget:
+                return {'url': safe_url, 'available': False, 'status': 'content_too_large'}
     except HTTPError as exc:
-        return {'url': url, 'available': False, 'status': f'http_{exc.code}'}
+        return {'url': safe_url, 'available': False, 'status': f'http_{exc.code}'}
     except Exception:
-        return {'url': url, 'available': False, 'status': 'fetch_failed'}
+        return {'url': safe_url, 'available': False, 'status': 'fetch_failed'}
     text = raw.decode('utf-8', 'replace')
     if content_type == 'text/html':
-        parser = ReferenceText()
-        parser.feed(text)
-        text = '\n'.join(parser.parts)
-    return {'url': url, 'available': bool(text.strip()), 'content_type': content_type,
-            'content': text[:MAX_UPSTREAM_REFERENCE_BYTES]}
+        try:
+            parser = ReferenceText()
+            parser.feed(text)
+            text = '\n'.join(parser.parts)
+        except Exception:
+            return {'url': safe_url, 'available': False, 'status': 'malformed_html'}
+    return {'url': safe_url, 'available': bool(text.strip()), 'content_type': content_type,
+            'content': text[:budget]}
+
+
+def extract_urls(value):
+    """Extract explicit URLs from text and Jira rich-link objects."""
+    found = []
+    if isinstance(value, dict):
+        attrs = value.get('attrs')
+        if isinstance(attrs, dict) and isinstance(attrs.get('href'), str):
+            found.extend(extract_urls(attrs['href']))
+        if isinstance(value.get('url'), str):
+            found.extend(extract_urls(value['url']))
+        for key, item in value.items():
+            if key not in {'attrs', 'url'}:
+                found.extend(extract_urls(item))
+        return list(dict.fromkeys(found))
+    if isinstance(value, list):
+        for item in value:
+            found.extend(extract_urls(item))
+        return list(dict.fromkeys(found))
+    if not isinstance(value, str):
+        return []
+    text = re.sub(r'```.*?```|`[^`]*`', ' ', value, flags=re.DOTALL)
+    for match in re.findall(r'https://[^\s<>"\']+', text):
+        url = match.rstrip('.,;:!?]}')
+        while url.endswith(')') and url.count(')') > url.count('('):
+            url = url[:-1]
+        if url and url not in found:
+            found.append(url)
+    return found
 
 
 def collect_upstream_references(issue, prs):
-    """Load linked official upstream guidance from Jira and human PR discussion."""
-    def source_text(value):
-        return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-
-    source_texts = [
-        source_text(issue.get('fields', {}).get('description') or ''),
-        *(source_text(comment.get('body') or '')
-          for comment in issue.get('_source_comments', [])),
-        source_text(issue.get('_source_remotelinks', [])),
+    """Load explicit linked pages in Jira-first order; never scan code patches."""
+    jira_sources = [
+        issue.get('fields', {}).get('description') or '',
+        *(comment.get('body') or '' for comment in issue.get('_source_comments', [])),
+        issue.get('_source_remotelinks', []),
     ]
+    pr_sources = []
     for item in prs:
         pr = item['pr']
-        source_texts.append(pr.get('body') or '')
+        pr_sources.extend([pr.get('title') or '', pr.get('body') or ''])
         for category in ('discussion', 'reviews', 'inline_comments'):
-            source_texts.extend(comment.get('body') or '' for comment in item.get(category, []))
-        source_texts.extend(file.get('patch') or '' for file in item.get('files', []))
+            pr_sources.extend(comment.get('body') or '' for comment in item.get(category, []))
     known_pr_urls = {item['pr'].get('html_url', '').rstrip('/').lower() for item in prs}
-    pattern = re.compile(r'https://[^\s<>\"\']+')
-    approved_urls = set()
-    other_urls = set()
-    for source in source_texts:
-        for match in pattern.findall(source):
-            url = match.rstrip('.,;:!?) ]}')
-            try:
-                host = (urlsplit(url).hostname or '').lower().rstrip('.')
-            except ValueError:
-                continue
-            # Jira links and collected implementation PRs are already represented.
-            if host == 'perconadev.atlassian.net' or url.rstrip('/').lower() in known_pr_urls:
-                continue
-            path = urlsplit(url).path
-            if (host == 'github.com'
-                    and (re.match(r'^/percona/pcsm-docs/pull/[0-9]+(?:/|$)', path, flags=re.IGNORECASE)
-                         or re.match(r'^/.+/(?:pull|commit)/', path, flags=re.IGNORECASE))):
-                continue
-            if any(host == domain or host.endswith('.' + domain)
-                   for domain in UPSTREAM_REFERENCE_HOSTS):
-                approved_urls.add(url)
-            else:
-                other_urls.add(url)
-    # Prefer recognized official docs so unrelated links cannot crowd them out.
-    urls = sorted(approved_urls,
-                  key=lambda url: (urlsplit(url).hostname == 'github.com', url))[:MAX_UPSTREAM_REFERENCES - 2]
-    urls += sorted(other_urls)[:MAX_UPSTREAM_REFERENCES - len(urls)]
-    refs = [public_upstream_reference(url) for url in urls]
+    candidates = []
+    seen = set()
+    for priority, sources in enumerate((jira_sources, pr_sources)):
+        for source in sources:
+            for url in extract_urls(source):
+                try:
+                    parts = urlsplit(url)
+                    host = (parts.hostname or '').lower()
+                except ValueError:
+                    continue
+                if host in {'perconadev.atlassian.net', 'github.com'} or url.rstrip('/').lower() in known_pr_urls:
+                    continue
+                if url not in seen:
+                    seen.add(url)
+                    candidates.append((priority, url))
+    urls = [url for _, url in candidates[:MAX_UPSTREAM_REFERENCES]]
+    deadline = time.monotonic() + MAX_UPSTREAM_REFERENCE_SECONDS
+    total_bytes = 0
+    refs = []
+    for url in urls:
+        remaining = MAX_UPSTREAM_REFERENCE_TOTAL_BYTES - total_bytes
+        reference = public_upstream_reference(url, deadline=deadline, remaining_bytes=remaining)
+        total_bytes += len(reference.get('content', '').encode('utf-8'))
+        refs.append(reference)
     return refs
 
 
@@ -942,7 +1204,8 @@ def collect_sources(info, tolerate_source_changes=False):
         if normalize_source_repo(repo):
             linked_refs.add((repo, number))
         else:
-            unsupported_linked_refs.add(f'https://github.com/{repo}/pull/{number}')
+            unsupported_linked_refs.add((repo, number))
+            OMITTED_GITHUB_IDENTIFIERS.update({repo, f'{repo}#{number}', f'{repo}/pull/{number}'})
     development_summary = info['issue']['fields'].get('customfield_10000')
     development_reports_prs = development_has_pull_requests(development_summary)
     development_reports_commits = development_has_commits(development_summary)
@@ -956,6 +1219,7 @@ def collect_sources(info, tolerate_source_changes=False):
     development_lookup_complete = not development_reports_prs
     development_commits_evidence = []
     development_commit_lookup_complete = not development_reports_commits
+    excluded_documentation_commit_count = 0
     if development_reports_prs:
         try:
             development_all_refs = development_pull_request_refs(info['issue']['id'])
@@ -966,12 +1230,12 @@ def collect_sources(info, tolerate_source_changes=False):
                 development_all_refs - development_refs - documentation_development_refs)
             development_lookup_complete = (
                 development_count is not None and len(development_all_refs) == development_count)
-        except Blocked:
+        except (Blocked, URLError, OSError, ValueError):
             development_lookup_complete = False
         if not development_lookup_complete:
             try:
                 fallback_refs = development_pull_request_numbers(key)
-            except Blocked:
+            except (Blocked, URLError, OSError, ValueError):
                 # Keep the available evidence; disclose the incomplete lookup for human review.
                 pass
     if development_reports_commits:
@@ -980,22 +1244,26 @@ def collect_sources(info, tolerate_source_changes=False):
             development_commit_lookup_complete = (
                 development_commit_total is not None
                 and len(jira_commits) == development_commit_total)
-            development_commits_evidence, development_commit_details_gaps = (
+            (development_commits_evidence, development_commit_details_gaps,
+             excluded_documentation_commit_count) = (
                 development_commit_details(jira_commits))
-        except Blocked:
+        except (Blocked, URLError, OSError, ValueError):
             development_commits_evidence = []
             development_commit_details_gaps = []
             development_commit_lookup_complete = False
     else:
         development_commit_details_gaps = []
-    refs = sorted(linked_refs | development_refs | fallback_refs,
-                  key=lambda item: (item[0], int(item[1])))
-    unsupported_source_prs = sorted(unsupported_linked_refs | {
-        f'https://github.com/{repo}/pull/{number}'
-        for repo, number in unsupported_development_refs
-    })
-    if (not refs and not documentation_only and not development_reports_prs
-            and not development_reports_commits and not unsupported_source_prs):
+    refs_all = linked_refs | development_refs | fallback_refs
+    private_refs = {ref for ref in refs_all if not public_github_repository(ref[0])}
+    for repo, number in private_refs | unsupported_development_refs:
+        OMITTED_GITHUB_IDENTIFIERS.update({repo, f'{repo}#{number}', f'{repo}/pull/{number}'})
+    refs = sorted(refs_all - private_refs, key=lambda item: (item[0], int(item[1])))
+    unsupported_source_count = len(unsupported_linked_refs | unsupported_development_refs)
+    has_complete_implementation_commit = any(
+        commit.get('details_available')
+        and normalize_github_repo(commit.get('repository')) != REPO
+        for commit in development_commits_evidence)
+    if not refs and not has_complete_implementation_commit and not documentation_only:
         raise Blocked('No implementation PR link was found in the ticket or Jira Development summary.')
     prs = []
     unavailable_source_prs = set()
@@ -1018,12 +1286,16 @@ def collect_sources(info, tolerate_source_changes=False):
         except (SourceUnavailable, URLError, OSError, ValueError):
             unavailable_source_prs.add(f'https://github.com/{repo}/pull/{number}')
     resolved_pr_count = len(prs)
+    development_commits_evidence = mark_commit_release_applicability(
+        prs, development_commits_evidence, info['release'])
+    development_commits_evidence = deduplicate_commit_patches(prs, development_commits_evidence)
     excluded_documentation_pr_count = len(documentation_development_refs)
     excluded_unapproved_pr_count = len(unsupported_development_refs)
     expected_implementation_pr_count = None
     if development_lookup_complete and development_count is not None:
         expected_implementation_pr_count = max(
-            0, development_count - excluded_documentation_pr_count - excluded_unapproved_pr_count)
+            0, development_count - excluded_documentation_pr_count - excluded_unapproved_pr_count
+            - len(private_refs & development_refs))
     development_pr_gap = None
     if development_reports_prs or development_reports_commits:
         if not development_lookup_complete:
@@ -1049,16 +1321,18 @@ def collect_sources(info, tolerate_source_changes=False):
                 f'{excluded_documentation_pr_count} documentation-repository PRs; automation resolved '
                 f'{resolved_pr_count} candidates from ticket links and Jira Development. Please identify any '
                 'missing or unrelated PRs and confirm release applicability.')
-        if unsupported_source_prs:
-            unavailable = ', '.join(unsupported_source_prs[:10])
-            if len(unsupported_source_prs) > 10:
-                unavailable += f', and {len(unsupported_source_prs) - 10} more'
+        if unsupported_source_count:
             source_question = (
-                'Jira links to implementation PRs outside the worker-approved GitHub organizations. '
-                f'The worker did not retrieve their PR details: {unavailable}. Please confirm relevance '
-                'and provide access or the source evidence before publication.')
+                f'Jira links to {unsupported_source_count} source PRs outside the worker-approved GitHub organizations. '
+                'The worker did not retrieve their details. Please confirm relevance and provide the source evidence.')
             development_pr_gap = (development_pr_gap + ' ' + source_question
                                   if development_pr_gap else source_question)
+        if private_refs:
+            private_question = (
+                'Jira links to one or more implementation PRs whose public visibility could not be verified. '
+                'The worker withheld their identifiers and contents. Please provide public source links or approved evidence.')
+            development_pr_gap = (development_pr_gap + ' ' + private_question
+                                  if development_pr_gap else private_question)
         if not development_commit_lookup_complete:
             commit_question = (
                 f'Jira reports {development_commit_total if development_commit_total is not None else "an unknown number of"} '
@@ -1069,24 +1343,42 @@ def collect_sources(info, tolerate_source_changes=False):
             else:
                 development_pr_gap = commit_question
         if development_commit_details_gaps:
+            public_commit_gaps = [item for item in development_commit_details_gaps if item.get('url')]
+            hidden_commit_gap_count = len(development_commit_details_gaps) - len(public_commit_gaps)
             missing_commits = ', '.join(
-                f"{item.get('repository') or 'unknown repository'}@{item.get('sha') or 'unknown commit'}"
-                for item in development_commit_details_gaps[:10])
-            if len(development_commit_details_gaps) > 10:
-                missing_commits += f', and {len(development_commit_details_gaps) - 10} more'
-            detail_question = (
-                'Jira links to commits whose GitHub file details are unavailable: '
-                f'{missing_commits}. Please review these commits for user-facing behavior and release applicability.')
-            development_pr_gap = (development_pr_gap + ' ' + detail_question
-                                  if development_pr_gap else detail_question)
-    elif unsupported_source_prs:
-        unavailable = ', '.join(unsupported_source_prs[:10])
-        if len(unsupported_source_prs) > 10:
-            unavailable += f', and {len(unsupported_source_prs) - 10} more'
+                f"{item.get('repository')}@{item.get('sha')}" for item in public_commit_gaps[:10])
+            if len(public_commit_gaps) > 10:
+                missing_commits += f', and {len(public_commit_gaps) - 10} more'
+            detail_parts = []
+            if public_commit_gaps:
+                detail_parts.append(
+                    'Jira links to public commits whose complete GitHub file patches are unavailable: '
+                    f'{missing_commits}. Please review them for user-facing behavior and release applicability.')
+            if hidden_commit_gap_count:
+                detail_parts.append(
+                    f'{hidden_commit_gap_count} Jira-linked commit source(s) could not be verified public. '
+                    'The worker withheld their identifiers and contents. Please provide public source evidence.')
+            detail_question = ' '.join(detail_parts)
+            if detail_question:
+                development_pr_gap = (development_pr_gap + ' ' + detail_question
+                                      if development_pr_gap else detail_question)
+        standalone_commit_count = sum(
+            1 for commit in development_commits_evidence
+            if commit.get('details_available') and commit.get('release_applicability') == 'unverified')
+        if standalone_commit_count:
+            applicability_question = (
+                f'{standalone_commit_count} public Jira-linked commit(s) have complete patches but no verified merged PR. '
+                'The worker cannot establish target-release applicability from a commit alone. Please confirm the applicable PR or release.')
+            development_pr_gap = (development_pr_gap + ' ' + applicability_question
+                                  if development_pr_gap else applicability_question)
+    elif unsupported_source_count:
         development_pr_gap = (
-            'Jira links to implementation PRs outside the worker-approved GitHub organizations. '
-            f'The worker did not retrieve their PR details: {unavailable}. Please confirm relevance '
-            'and provide access or the source evidence before publication.')
+            f'Jira links to {unsupported_source_count} source PRs outside the worker-approved GitHub organizations. '
+            'The worker did not retrieve their details. Please confirm relevance and provide the source evidence.')
+    if private_refs and not development_pr_gap:
+        development_pr_gap = (
+            'Jira links to one or more implementation PRs whose public visibility could not be verified. '
+            'The worker withheld their identifiers and contents. Please provide public source links or approved evidence.')
     if unavailable_source_prs:
         unavailable = ', '.join(sorted(unavailable_source_prs)[:10])
         if len(unavailable_source_prs) > 10:
@@ -1107,22 +1399,31 @@ def collect_sources(info, tolerate_source_changes=False):
     source_issue['_source_comments'] = comments
     source_issue['_source_remotelinks'] = links
     external_references = collect_upstream_references(source_issue, prs)
+    ticket = sanitize_unverified_github_links(ticket)
+    prs = sanitize_unverified_github_links(prs)
+    development_commits_evidence = sanitize_unverified_github_links(development_commits_evidence)
     return {'issue_key': key, 'jira': ticket,
             'documentation_only': documentation_only and not prs,
             'implementation_pr_urls': [p['pr']['html_url'] for p in prs],
             'implementation_prs': prs,
             'development_commits': development_commits_evidence,
             'unavailable_development_commit_details': development_commit_details_gaps,
-            'unavailable_implementation_prs': unsupported_source_prs,
+            'unavailable_implementation_pr_count': unsupported_source_count + len(private_refs),
             'unavailable_source_pr_details': sorted(unavailable_source_prs),
             'development_pr_summary': {'reported_count': development_count,
                                        'development_panel_resolved_count': len(development_all_refs),
                                        'resolved_count': resolved_pr_count,
                                        'excluded_documentation_pr_count': excluded_documentation_pr_count,
                                        'excluded_unapproved_pr_count': excluded_unapproved_pr_count,
+                                       'excluded_unverified_pr_count': len(private_refs),
+                                       'excluded_documentation_commit_count': excluded_documentation_commit_count,
                                        'expected_implementation_count': expected_implementation_pr_count,
                                        'reported_commit_count': development_commit_total,
                                        'resolved_commit_count': len(development_commits_evidence),
+                                       'complete_commit_patch_count': sum(
+                                           bool(commit.get('details_available'))
+                                           for commit in development_commits_evidence),
+                                       'unavailable_commit_detail_count': len(development_commit_details_gaps),
                                        'detail_lookup_complete': development_lookup_complete,
                                        'commit_lookup_complete': development_commit_lookup_complete},
             'development_pr_gap': development_pr_gap,
@@ -1144,7 +1445,7 @@ SCHEMA = {'type': 'object', 'additionalProperties': False,
 
 def model_response(evidence, instruction, minimal_style_pass=False):
     serialized = json.dumps(evidence)
-    if len(serialized) > 500_000:
+    if len(serialized) > MAX_MODEL_INPUT_CHARS:
         raise Blocked('Source set is too large; no silent truncation. Manual research required.')
     from openai import OpenAI
     client = OpenAI(api_key=required('OPENAI_API_KEY'), max_retries=0, timeout=180)
@@ -1194,14 +1495,18 @@ def apply_edits(files, proposal, allowed_sources):
 
 
 def validated_model_response(files, evidence, allowed_sources, instruction, minimal_style_pass=False):
+    trim_optional_upstream_content(evidence, allowed_sources)
     proposal = model_response(evidence, instruction, minimal_style_pass=minimal_style_pass)
     proposal = prepare_proposal(proposal)
     try:
         apply_edits(files, proposal, allowed_sources)
         return proposal
     except Blocked as exc:
+        correction_input = {
+            'evidence': evidence, 'invalid_proposal': proposal, 'validation_error': str(exc)}
+        trim_optional_upstream_content(correction_input, allowed_sources)
         correction = model_response(
-            {'evidence': evidence, 'invalid_proposal': proposal, 'validation_error': str(exc)},
+            correction_input,
             'Correct the proposal to satisfy the validation error. Use exact, unique source text '
             'from the supplied documentation context. Preserve the requested scope and evidence. '
             'Do not use a blocker just because an evidence question remains: omit unsupported claims, '
@@ -1211,6 +1516,40 @@ def validated_model_response(files, evidence, allowed_sources, instruction, mini
         correction = prepare_proposal(correction)
         apply_edits(files, correction, allowed_sources)
         return correction
+
+
+def trim_optional_upstream_content(value, allowed_sources):
+    """Drop optional upstream page text with explicit status before the model hard limit."""
+    references = []
+
+    def visit(item):
+        if isinstance(item, dict):
+            if isinstance(item.get('allowed_claim_sources'), list):
+                item['allowed_claim_sources'] = [source for source in item['allowed_claim_sources']
+                                                 if source in allowed_sources]
+            refs = item.get('upstream_references')
+            if isinstance(refs, list):
+                references.extend(ref for ref in refs if isinstance(ref, dict) and ref.get('content'))
+            for child in item.values():
+                visit(child)
+        elif isinstance(item, list):
+            for child in item:
+                visit(child)
+
+    visit(value)
+    serialized = json.dumps(value)
+    for reference in reversed(references):
+        if len(serialized) <= MAX_MODEL_INPUT_CHARS:
+            break
+        url = reference.get('url')
+        reference.pop('content', None)
+        reference['available'] = False
+        reference['status'] = 'content_budget_exceeded'
+        if url:
+            allowed_sources.discard(url)
+        serialized = json.dumps(value)
+    if len(serialized) > MAX_MODEL_INPUT_CHARS:
+        raise Blocked('Required Jira and implementation evidence exceeds the model input limit.')
 
 
 def prepare_proposal(proposal):
@@ -1384,10 +1723,6 @@ def draft_and_build(info, evidence, root):
     sources = {evidence['jira']['url']}
     for pr in evidence['implementation_prs']:
         sources.add(pr['pr']['html_url'])
-    for commit in evidence.get('development_commits', []):
-        source = development_commit_source(commit)
-        if source and commit.get('details_available'):
-            sources.add(source)
     for reference in evidence.get('upstream_references', []):
         if reference.get('available') and reference.get('content'):
             sources.add(reference['url'])
