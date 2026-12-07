@@ -14,7 +14,7 @@ from test_worker import event, FixtureState
 
 
 class Evidence(unittest.TestCase):
-    def test_ticket_requirements_and_comment_ids_are_model_evidence(self):
+    def test_ticket_requirements_and_comment_context_are_model_evidence(self):
         url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
         description = {'type': 'doc', 'content': [{'type': 'text', 'text': 'Acceptance criteria: ' + url}]}
         comment_body = {'type': 'doc', 'content': [{'type': 'text', 'text': 'User-facing limit'}]}
@@ -25,14 +25,16 @@ class Evidence(unittest.TestCase):
               'state': 'closed', 'merged': True, 'changed_files': 1}
         file = {'additions': 1, 'deletions': 1, 'patch': '@@ -1 +1 @@\n-old\n+new'}
         with patch.object(w, 'paged_jira', return_value=[{
-                'id': '123', 'body': comment_body, 'author': {'emailAddress': 'private@example.com'}}]), \
+                'id': '123', 'body': comment_body, 'created': '2026-12-06T14:30:00.000+0000',
+                'author': {'displayName': 'Engineer', 'emailAddress': 'private@example.com'}}]), \
                 patch.object(w, 'jira', return_value=[{'object': {'url': url, 'title': 'private link metadata'}}]), \
                 patch.object(w, 'gh', return_value=pr), \
                 patch.object(w, 'gh_pages', side_effect=[[file], [], [], [], []]):
             result = w.collect_sources(info)
         self.assertEqual(result['jira'], {'key': 'PCSM-436', 'url': w.SITE + '/browse/PCSM-436',
             'summary': 'User-facing feature', 'description': description,
-            'comments': [{'id': '123', 'body': comment_body}]})
+            'comments': [{'id': '123', 'author': 'Engineer',
+                          'created': '2026-12-06T14:30:00.000+0000', 'body': comment_body}]})
         self.assertNotIn('private@example.com', json.dumps(result))
         self.assertNotIn('private link metadata', json.dumps(result))
 
