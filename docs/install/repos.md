@@ -18,7 +18,7 @@ Data migration is a resource-intensive task. Therefore, we recommend installing 
 
 === ":material-debian: On Debian and Ubuntu" 
 
-    PCSM 1.2.0 supports Ubuntu 26.04 (Resolute) on AMD64 and ARM64.
+    Before you install, verify that the Percona repository offers PCSM 1.2.0 for your Debian or Ubuntu release and architecture.
 
     1. Install `percona-release`:
 
