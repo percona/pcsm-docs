@@ -25,9 +25,9 @@ PCSM 1.0.0 introduced a replication-state compatibility boundary. State created 
 
 A reset removes the stored PCSM replication state. The next synchronization run begins with a full initial clone.
 
-!!! warning "A new run overwrites selected target collections"
+!!! warning "Check target data before starting a new run"
 
-    Starting the new synchronization run drops and recreates the target collections selected for replication. Preserve any data you need before starting the run. Do not run the earlier and newer PCSM versions against the same target cluster at the same time.
+    In PCSM 1.1.0, a new synchronization run drops and recreates the selected target collections. On servers that support collision policies, the default `failDbs` policy fails if a target database is occupied. Choose `dropColls` to overwrite collections the run copies or recreates, or `dropDbs` to drop entire occupied target databases, including collections outside the filter. Review the [collision policies and source `dropDatabase` behavior](api.md#existing-target-data) and preserve any data you need before starting the run. Do not run the earlier and newer PCSM versions against the same target cluster at the same time.
 
 To upgrade:
 {.power-number}
@@ -55,13 +55,13 @@ To upgrade:
     Replace `<target-mongodb-uri>` with your target connection string. Run the reset only while every PCSM instance using that target is stopped.
 
 4. [Start the upgraded PCSM instances](install/start-pcsm.md) with the same startup parameters you saved before the upgrade.
-5. [Start a new synchronization run](install/usage.md#start-the-replication) with the same run parameters you used before the upgrade, including namespace filters and any other run options. The following example is only for an unfiltered run with default options:
+5. [Start a new synchronization run](install/usage.md#start-the-replication) with the run parameters you used before the upgrade, including namespace filters and any other run options. On servers that support collision policies, explicitly choose an overwrite policy for the populated target. For example, the following command uses `dropColls` for an unfiltered run:
 
     ```{.bash data-prompt="$"}
-    $ pcsm start
+    $ pcsm start --ns-collision-resolution=dropColls
     ```
 
-    In a high-availability deployment, send the command to the active instance.
+    For a target version that does not support collision policies, such as PCSM 1.1.0, omit `--ns-collision-resolution`. In PCSM 1.1.0, the run overwrites selected target collections. In a high-availability deployment, send the command to the active instance.
 
 6. Check progress with `pcsm status` on the active instance. Expect a full initial clone before ongoing replication resumes.
 

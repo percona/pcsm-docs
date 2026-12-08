@@ -45,7 +45,7 @@ The workflow for {{pcsm.short}} depends on your MongoDB deployment topology. Sel
 
     You run a MongoDB Atlas 8.0 deployed as a replica set. You need to migrate to the latest 8.0 release of Percona Server for MongoDB, which also supports replica sets. You have a strict requirement to migrate with near-zero downtime; therefore, using logical backups with [Percona Backup for MongoDB :octicons-link-external-16:](https://docs.percona.com/percona-backup-mongodb/features/logical.html) is not an option.
 
-    A solution is to use {{pcsm.full_name}}. MongoDB Atlas is your source and a Percona Server for MongoDB replica set is your target. During startup, {{pcsm.short}} prepares the target by dropping and recreating the selected collections, which overwrites any existing data in them. Because this process can generate substantial network traffic and put additional load on the source and target, run {{pcsm.short}} on a dedicated host located as close to the target as possible to minimize latency.
+    A solution is to use {{pcsm.full_name}}. MongoDB Atlas is your source and a Percona Server for MongoDB replica set is your target. During startup, {{pcsm.short}} prepares the target collections according to its handling of existing target data. Because this process can generate substantial network traffic and put additional load on the source and target, run {{pcsm.short}} on a dedicated host located as close to the target as possible to minimize latency.
 
     ### Workflow steps
 
@@ -57,17 +57,14 @@ The workflow for {{pcsm.short}} depends on your MongoDB deployment topology. Sel
     2. **Start the replication**
 
         !!! info "Important"
-            During the replication startup phase:
-
-            - Only the collections selected for replication are dropped and recreated.
-            - Existing databases and collections on the target that are not selected for replication **remain untouched**.
+            In PCSM 1.1.0, startup drops and recreates selected target collections. On servers that support collision policies, the default `failDbs` policy fails if a target database is occupied. Choose `dropColls` to overwrite collections the run copies or recreates, or `dropDbs` to drop entire occupied target databases, including collections outside the filter. Review the [collision policies and source `dropDatabase` behavior](api.md#existing-target-data) before starting.
         
         Call the `start` command. {{pcsm.short}} prepares the target collections and begins the replication process. For each selected collection, {{pcsm.short}} performs the following actions:
         {.power-number}
 
         1. **Drop collection on target**
 
-            If the target collection already exists, {{pcsm.short}} drops it to ensure a clean state for incoming data.
+            If the target collection already exists, {{pcsm.short}} drops it when the selected policy permits it. Otherwise, the run fails.
 
         2. **Recreate collection**
 

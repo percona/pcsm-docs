@@ -25,8 +25,8 @@ Every instance runs the full replication workflow on its own: clone, replication
 
 Map out which instance owns which namespaces and which target before you start. You need that mapping again for every command you run, and it is the only record of which instance owns which data.
 
-!!! warning "Starting replication overwrites target collections"
-    `pcsm start` drops and recreates the collections that match your filter on the target, discarding any data already in them. Collections outside the filter stay as they are. Review each filter first, since a mistyped pattern affects only the target and leaves no trace on the source.
+!!! warning "Check target data before starting replication"
+    In PCSM 1.1.0, `pcsm start` drops and recreates selected target collections. On servers that support collision policies, the default `failDbs` policy fails if a target database is occupied. To overwrite collections the run copies or recreates, explicitly select `--ns-collision-resolution=dropColls`. The `dropDbs` policy instead drops entire occupied target databases, including collections outside the filter. Review each filter and the [collision policies and source `dropDatabase` behavior](api.md#existing-target-data) before starting.
 
 The examples below use target clusters with no pre-existing application namespaces. They replicate `db_0` to the first target and `db_1` to the second. Select the tab that matches your deployment.
 
@@ -98,7 +98,7 @@ The examples below use target clusters with no pre-existing application namespac
         The command returns while the PCSM server continues creating the remaining indexes on the target. Use `pcsm status` to monitor the server and confirm when finalization is complete.
 
         !!! warning "Finalization cannot be undone"
-            You cannot resume an instance after you finalize it. Running `start` again begins a fresh initial sync and overwrites the target collections a second time. For a migration cutover, stop application writes to the namespaces the instance owns, wait for `lagTimeSeconds` to reach `0`, and finalize only then. Instances you are not cutting over yet keep replicating and are unaffected.
+            You cannot resume an instance after you finalize it. Running `start` again begins a fresh initial sync. On servers that support collision policies, the default `failDbs` policy fails against an occupied target database. To overwrite collections the run copies or recreates, explicitly use `--ns-collision-resolution=dropColls`. In PCSM 1.1.0, starting again overwrites the selected target collections. For a migration cutover, stop application writes to the namespaces the instance owns, wait for `lagTimeSeconds` to reach `0`, and finalize only then. Instances you are not cutting over yet keep replicating and are unaffected.
 
     7. For each instance, run `pcsm status` until its server reports `state` as `finalized` and `finalization.completed` as `true`. 
     
@@ -269,7 +269,7 @@ The examples below use target clusters with no pre-existing application namespac
 
 
         !!! warning "Finalization cannot be undone"
-            You cannot resume an instance after you finalize it. Running `start` again begins a fresh initial sync and overwrites the target collections a second time. For a migration cutover, stop application writes to the namespaces the instance owns, wait for `lagTimeSeconds` to reach `0`, and finalize only then.
+            You cannot resume an instance after you finalize it. Running `start` again begins a fresh initial sync. On servers that support collision policies, the default `failDbs` policy fails against an occupied target database. To overwrite collections the run copies or recreates, explicitly use `--ns-collision-resolution=dropColls`. In PCSM 1.1.0, starting again overwrites the selected target collections. For a migration cutover, stop application writes to the namespaces the instance owns, wait for `lagTimeSeconds` to reach `0`, and finalize only then.
 
     7. For each instance, run `pcsm status` until the server reports both `state: finalized` and `finalization.completed: true`. 
     
