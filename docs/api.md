@@ -27,6 +27,7 @@ Starts the replication process.
 | `includeNamespaces` | string[] | No | List of namespaces to include in replication (for example, ["db.*", "db.collection"]) |
 | `excludeNamespaces` | string[] | No | List of namespaces to exclude from replication |
 | `namespaceMapping` | object | No | Maps source database names to target database names. Collection names stay the same. See [Map source databases](#map-source-databases). |
+| `nsCollisionResolution` | string | No | Controls how PCSM handles existing target data. Use `failDbs` (default), `failColls`, `dropDbs`, or `dropColls`. See [Existing target data](#existing-target-data). |
 | `cloneSkipPresplit` | boolean | No | Set to `true` to skip pre-splitting collections on the sharded target. {{pcsm.short}} still shards each collection with the source shard key. If you omit this field, {{pcsm.short}} uses the value from its startup configuration, which defaults to `false`. Available starting with version 1.1.0. See [Skip pre-splitting](sharding.md#skip-pre-splitting). |
 | `targetWriteConcern` | string | No | The write concern for data writes on the target during the initial clone and replication. Set it to `"majority"` or a positive integer from `"1"` to `"2147483647"`, passed as a string. {{pcsm.short}} rejects `"0"` and custom named write concerns. If you omit this field, {{pcsm.short}} uses `"majority"`. The `/resume` endpoint ignores this field. Available starting with version 1.1.0. See [Configure target write concern](install/usage.md#configure-target-write-concern) for usage and rollback risks. |
 | `replNumWorkers` | int | No | Controls how many concurrent replication worker goroutines PCSM uses to apply DML (insert/update/replace/delete) events to the target cluster.|
@@ -77,12 +78,12 @@ Use namespace mapping when you need a different database name on the target. Con
 
 Use a PCSM server that supports namespace mapping. A 1.1.0 server ignores `namespaceMapping`. The run then uses the original database names. In a high availability deployment, use the same supported PCSM version on every instance throughout the migration.
 
-To replicate selected collections from `dbA` to `dbB`, use one of these methods:
+To replicate `dbA.orders` into `dbB.orders`, use one of these methods:
 
 === "Command line"
 
     ```bash
-    pcsm start --include-namespaces "dbA.*" --namespace-mapping "dbA=dbB"
+    pcsm start --include-namespaces "dbA.orders" --namespace-mapping "dbA=dbB"
     ```
 
 === "HTTP API"
@@ -90,26 +91,41 @@ To replicate selected collections from `dbA` to `dbB`, use one of these methods:
     ```bash
     curl -X POST http://localhost:2242/start \
       -H 'Content-Type: application/json' \
-      --data '{"includeNamespaces":["dbA.*"],"namespaceMapping":{"dbA":"dbB"}}'
+      --data '{"includeNamespaces":["dbA.orders"],"namespaceMapping":{"dbA":"dbB"}}'
     ```
 
 Namespace filters match source names. PCSM clones `dbA.orders` into `dbB.orders`. PCSM applies subsequent changes to `dbB.orders`.
 
 Use explicit database names in the mapping. PCSM doesn't accept collection names or patterns as mapping entries. Unmapped databases keep their names. PCSM applies each mapping once. For example, with `a=b` and `b=c`, source `a` uses target `b`.
 
+Repeat `--namespace-mapping` or pass comma-separated `src=dst` pairs. Use the HTTP API for database names that contain `,` or `=`. If several entries use the same source key, the last target wins. A self-mapping leaves the database name unchanged.
+
+When using the HTTP API, send `namespaceMapping` once as a JSON object with string values. You can omit the field or use `{}` to run without a mapping. PCSM returns HTTP `400` for malformed input, such as `null`, a non-string value, or a repeated top-level `namespaceMapping` field.
+
+PCSM checks that the namespace filter selects at least part of each mapped source database. Source and target database names must be 1 to 63 bytes. Source names cannot contain NUL, a slash, a backslash, a dot, a space, a double quote, `$`, or `*`. Target names also cannot contain `<`, `>`, `:`, `|`, or `?`. PCSM rejects duplicate targets and the reserved targets `admin`, `config`, `local`, and `percona_clustersync_mongodb` regardless of ASCII letter case.
+
 Check `GET /status` for `"namespaceMapping": {"dbA": "dbB"}`. PCSM retains the mapping across pause and resume. Failover between instances on the same version also preserves the mapping.
 
-**Mapping collisions**
+##### Existing target data
 
-A mapping collision occurs when two source databases resolve to the same target database at the same time. For example, `dbA=dbB` conflicts with a selected source database named `dbB` that has no mapping. No collision policy overrides a mapping collision.
+Set `nsCollisionResolution` in the request body or use `pcsm start --ns-collision-resolution`.
 
-Collision policies handle existing target data separately. `failDbs` refuses an occupied mapped target database. `dropDbs` drops the occupied mapped target database before use.
+| Policy | Behavior when a target name is occupied |
+|---|---|
+| `failDbs` (default) | Fails before writing to the occupied target database. |
+| `failColls` | Fails before writing to an occupied target collection or view. Use this policy to preserve unrelated collections in the target database. |
+| `dropDbs` | Drops the entire occupied target database on first use, including collections outside the replication filter. |
+| `dropColls` | Drops and recreates each collection the run copies or recreates. |
 
-**Recovery**
+##### Mapping failures and recovery
 
-If a mapping collision or an overly long target namespace prevents the clone from starting, correct the mapping or filter. Then start the run again.
+A mapping collision occurs when two source databases resolve to the same target database at the same time. For example, `dbA=dbB` can conflict with an unmapped source database named `dbB`. The collision fails the run under every policy before the second source database writes there.
 
-If either error stops replication after the clone, `pcsm resume --from-failure` encounters the same error. Stop every PCSM instance. Perform a full reset. Start replication with the corrected mapping or filter. Treat any data that remains on the target as existing target data.
+The full target namespace (`database.collection`) can be at most 255 bytes for an unsharded collection or view and 235 bytes for a sharded collection. A longer target database name can put a collection over this limit.
+
+For a mapping collision or an oversized namespace found in the initial clone inventory, `/start` can return `{"ok": true}`. Check `GET /status` for the failure. Correct the mapping or filter, then start the run again.
+
+If either error stops replication after the clone, `pcsm resume --from-failure` replays the failed event and encounters the same error. [Stop every PCSM instance and reset the stored state](high-availability.md#reset-ha-state). Handle the data left on the target as existing target data before you start a new run with a corrected mapping or filter.
 
 ### POST /finalize
 
@@ -228,7 +244,8 @@ The following are response fields:
 | `finalization.startedAt` | string | RFC3339 timestamp when finalization started (omitted when status restored from a recovered checkpoint) |
 | `finalization.completedAt` | string | RFC3339 timestamp when finalization completed (omitted while finalization in progress) |
 | `finalization.unsuccessfulIndexes` | array | List of indexes that were not finalized successfully (omitted when empty) |
-| `finalization.unsuccessfulIndexes[].namespace` | string | Source namespace in `database.collection` format. The report also includes the target namespace if the names differ. |
+| `finalization.unsuccessfulIndexes[].namespace` | string | Source namespace in `database.collection` format. |
+| `finalization.unsuccessfulIndexes[].targetNamespace` | string | Target namespace in `database.collection` format. PCSM includes this field when it differs from `namespace`. |
 | `finalization.unsuccessfulIndexes[].indexName` | string | Index name |
 | `finalization.unsuccessfulIndexes[].keys` | object | Index key specification |
 | `finalization.unsuccessfulIndexes[].type` | string | Machine-readable failure category (`failed`, `incomplete`, `inconsistent`) |

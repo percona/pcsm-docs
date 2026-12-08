@@ -10,8 +10,8 @@ You can interact with {{pcsm.full_name}} using the command-line interface or via
 
 For command-line subcommands, responses are written to `stdout` while logs and errors are written to `stderr`. For details on capturing command output, see [Logging](../logging.md).
 
-!!! warning "Target collections are overwritten on start"
-    When you start replication (for example, using `pcsm start` or the `/start` API endpoint), {{pcsm.short}} drops and recreates the collections selected for replication on the target, overwriting any existing data in those collections. Databases and collections that are not selected for replication remain untouched.
+!!! warning "Check existing target data before starting replication"
+    The default `failDbs` policy fails when a target database is already occupied. Use `failColls` to keep unrelated collections in an occupied target database. The `dropDbs` policy deletes the entire occupied target database, including collections outside the replication filter. See [Existing target data](../api.md#existing-target-data).
 
 ## Start the replication
 
@@ -97,7 +97,7 @@ The following examples set the write concern to `1`:
 
 If you set both, the `--target-write-concern` flag takes precedence over `PCSM_TARGET_WRITE_CONCERN`. Only `pcsm start` reads the variable. The {{pcsm.short}} server ignores it and has no startup option for target write concern, so a run started without a per-run value uses `majority`. {{pcsm.short}} also ignores any write concern set in the target connection string.
 
-The write concern belongs to the run. {{pcsm.short}} saves the value and keeps it through checkpoint recovery and [HA takeover](../high-availability.md#checkpoint-recovery). Since `pcsm resume` and `/resume` don't accept a write concern, the only way to change it is to start a new run. Keep in mind that a new run drops and recreates the selected target collections, as described in [Start the replication](#start-the-replication).
+The write concern belongs to the run. {{pcsm.short}} saves the value and keeps it through checkpoint recovery and [HA takeover](../high-availability.md#checkpoint-recovery). Since `pcsm resume` and `/resume` don't accept a write concern, the only way to change it is to start a new run. Check how the [collision policy handles data on the target](../api.md#existing-target-data) before starting again.
 
 To confirm which value is in effect, check the [logs](../logging.md). When a run starts or recovers, the clone and replication components log `Config: TargetWriteConcern: <value>`.
 
@@ -135,6 +135,8 @@ When both include and exclude filters are used, the exclude filter takes precede
         "excludeNamespaces": ["db3.collection3"]
     }'
     ```
+
+To replicate selected collections into a database with a different name, [map the source database at start](../api.md#map-source-databases). Use source database and collection names in the filters.
 
 ## Pause the replication
 
@@ -306,7 +308,8 @@ The `unsuccessfulIndexes` array lists indexes that could not be finalized succes
 
 | **Field** | **Type** | **Description** |
 |---|---|---|
-| `namespace` | string | The MongoDB namespace containing the index, in `database.collection` format. |
+| `namespace` | string | Source namespace containing the index, in `database.collection` format. |
+| `targetNamespace` | string | Target namespace containing the index. PCSM includes this field when it differs from `namespace`. |
 | `indexName` | string | The index name as registered in the data store. |
 | `type` | string | Machine-readable problem category. |
 | `keys` | object | Key specification: field names mapped to their sort order or index type. |
