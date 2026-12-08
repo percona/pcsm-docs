@@ -312,7 +312,8 @@ class Evidence(unittest.TestCase):
         self.assertNotIn(private_url, serialized)
         self.assertNotIn('#73', serialized)
         self.assertIn(public_url, serialized)
-        self.assertIn('visibility could not be verified', result['development_pr_gap'])
+        self.assertEqual(result['development_pr_gap'], [
+            'The worker could not verify access to some linked PRs. Please provide public links or approved source evidence.'])
 
     def test_upstream_links_preserve_parentheses_and_prioritize_jira(self):
         jira_url = 'https://docs.percona.com/platform/guide(topic).html'
@@ -624,7 +625,8 @@ class Evidence(unittest.TestCase):
         self.assertEqual(result['development_commits'][0]['files'][0]['patch'],
                          '@@ -1 +1,4 @@\n-old\n+new1\n+new2\n+new3\n+new4')
         self.assertEqual(result['unavailable_development_commit_details'], [])
-        self.assertIn('release applicability', result['development_pr_gap'])
+        self.assertEqual(result['development_commits'][0]['release_applicability'], 'unverified')
+        self.assertEqual(result['development_pr_gap'], [])
 
     def test_development_panel_reads_percona_lab_pull_requests_and_commits(self):
         pr_url = 'https://github.com/Percona-Lab/jenkins-pipelines/pull/4741'
@@ -667,7 +669,8 @@ class Evidence(unittest.TestCase):
             result = w.collect_sources(info)
         self.assertEqual(result['unavailable_source_pr_details'], [
             'https://github.com/percona-lab/jenkins-pipelines/pull/4741'])
-        self.assertIn(pr_url.lower(), result['development_pr_gap'].lower())
+        self.assertEqual(result['development_pr_gap'], [
+            'The worker could not retrieve full details for 1 linked PRs. Please review those source changes.'])
 
     def test_ticket_claim_is_allowed_in_both_model_passes(self):
         url = w.SITE + '/browse/PCSM-436'
@@ -709,7 +712,8 @@ class Evidence(unittest.TestCase):
                 patch.object(w, 'implementation_pr_evidence', return_value=(pr_evidence, False)):
             result = w.collect_sources(info)
         self.assertEqual(len(result['implementation_prs']), 1)
-        self.assertIn('automation read 0 linked commit records', result['development_pr_gap'])
+        self.assertEqual(result['development_pr_gap'], [
+            'The worker could not verify the full Jira commit list. Please identify missing source commits.'])
 
 
 class EditorialPolicy(unittest.TestCase):
