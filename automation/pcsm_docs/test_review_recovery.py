@@ -107,6 +107,80 @@ class Evidence(unittest.TestCase):
         w.PUBLIC_SOURCE_REPOSITORIES[repo.lower()] = True
         return True
 
+    def test_canonical_docs_use_the_merged_revision_and_keep_relevant_sections(self):
+        repo = w.SOURCE_REPO
+        sha = 'a' * 40
+        pr_url = f'https://github.com/{repo}/pull/315'
+        evidence = {'jira': {'summary': 'Namespace mapping'}, 'implementation_prs': [{
+            'repo': repo, 'pr': {'html_url': pr_url, 'merged': True, 'merge_commit_sha': sha,
+                                'head': {'sha': 'b' * 40}, 'body': 'See pcsm/README.md#namespace-mapping.'},
+            'files': [{'filename': 'pcsm/README.md'}],
+        }]}
+        content = ('# PCSM\n\n## Unrelated\n' + 'x' * 20_000
+                   + '\n## Namespace mapping\nUse explicit names.\n## Recovery\nRead status after start.\n')
+        response = {'type': 'file', 'encoding': 'base64', 'content': base64.b64encode(content.encode()).decode()}
+        with patch.object(w, 'public_github_repository', side_effect=self.verify_public), \
+                patch.object(w, 'api', return_value=response) as request:
+            references, unavailable = w.collect_implementation_docs(evidence)
+        self.assertFalse(unavailable)
+        self.assertEqual(request.call_args_list[0].args[0],
+                         f'https://api.github.com/repos/{repo}/contents/pcsm/README.md?ref={sha}')
+        self.assertEqual(references[0]['url'], f'https://github.com/{repo}/blob/{sha}/pcsm/README.md')
+        self.assertIn('Read status after start.', references[0]['content'])
+        self.assertNotIn('## Unrelated', references[0]['content'])
+
+    def test_canonical_evidence_reaches_first_draft_and_audit_repairs_a_gap(self):
+        jira_url = w.SITE + '/browse/PCSM-403'
+        source = 'https://github.com/percona/percona-clustersync-mongodb/blob/' + 'a' * 40 + '/pcsm/README.md'
+        api_page, cli_page, usage_page = w.CORE_DOCUMENTATION
+        reference = {'url': source, 'content': 'Check status after starting the run.'}
+        evidence = {'jira': {'summary': 'Namespace mapping', 'url': jira_url},
+                    'implementation_prs': [{'pr': {'html_url': 'https://github.com/percona/percona-clustersync-mongodb/pull/315'}}]}
+        draft = {'blocker': '', 'summary': 'Explain mapping.', 'clarifications': [], 'edits': [
+            {'path': api_page, 'old': 'Start here.', 'new': 'Use a database mapping.'}],
+            'claims': [{'claim': 'Mapping', 'source': jira_url, 'locator': 'Description'}]}
+        corrected = copy.deepcopy(draft)
+        corrected['edits'].append({'path': usage_page, 'old': 'Run the command.',
+                                   'new': 'Run the command, then check status.'})
+        corrected['claims'].append({'claim': 'Check status after starting.', 'source': source, 'locator': 'Recovery'})
+
+        def model(payload, instruction, **kwargs):
+            if kwargs.get('schema') is w.COVERAGE_SCHEMA:
+                pages = payload['documentation_after_edits']
+                self.assertEqual(pages[api_page], 'Use a database mapping.')
+                if 'then check status' in pages[usage_page]:
+                    return {'gaps': []}
+                return {'gaps': [{'path': usage_page, 'source': source, 'quote': reference['content'],
+                                  'gap': 'Missing the status check after starting.'}]}
+            context = payload.get('sources', payload)
+            self.assertEqual(context['implementation_docs'], [reference])
+            self.assertTrue(all(path in context['documentation'] for path in w.CORE_DOCUMENTATION))
+            self.assertIn(source, context['allowed_claim_sources'])
+            return copy.deepcopy(corrected if 'coverage_gaps' in payload else draft)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for path, content in {api_page: 'Start here.', cli_page: 'Flag list.', usage_page: 'Run the command.'}.items():
+                file = root / 'docs' / path
+                file.parent.mkdir(parents=True, exist_ok=True)
+                file.write_text(content)
+            with patch.object(w, 'collect_implementation_docs', return_value=([reference], False)), \
+                    patch.object(w, 'command'), patch.object(w, 'build_image'), patch.object(w, 'build_docs'), \
+                    patch.object(w, 'validate_changed_markdown') as vale, \
+                    patch.object(w, 'model_response', side_effect=model) as calls:
+                reviewed, changes = w.draft_and_build({'sha': 'base'}, evidence, root)
+        self.assertEqual(calls.call_count, 5)
+        self.assertEqual(changes[usage_page], 'Run the command, then check status.')
+        self.assertEqual(vale.call_args.args[1], changes)
+        self.assertEqual(reviewed['clarifications'], [])
+
+    def test_failed_coverage_check_preserves_draft_and_flags_review(self):
+        draft = {'clarifications': [], 'edits': [{'path': 'docs/api.md', 'old': 'Old.', 'new': 'New.'}]}
+        with patch.object(w, 'coverage_gaps', side_effect=w.Blocked('Unverified quote')):
+            result = w.review_draft_coverage({}, {'implementation_docs': [{}]}, draft, set())
+        self.assertEqual(result['edits'], draft['edits'])
+        self.assertEqual(result['clarifications'], [w.COVERAGE_REVIEW_QUESTION])
+
     def test_commit_file_pages_follow_next_link_and_verify_commit_sha(self):
         repo = 'percona/percona-clustersync-mongodb'
         sha = 'abcdef7000000000000000000000000000000000'

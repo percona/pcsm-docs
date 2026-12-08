@@ -29,6 +29,11 @@ Treat private or unverified source content as withheld. Never reconstruct or rep
 PR, commit, or identifier in documentation, citations, or a question. Ask for public source evidence.
 If a linked source falls outside the approved organizations, do not infer its behavior.
 Cross-check intended behavior against release-applicable code and tests.
+Read the revision-pinned implementation documentation in `implementation_docs` before the first draft.
+Check the target release's CLI reference, API reference, and usage guide for affected instructions.
+Cover relevant interfaces, defaults, validation, failure modes, diagnostics, and recovery. Use focused
+cross-references when details belong on another page. Prefer exact canonical wording for names and
+limits, and cite its pinned URL when it supports a claim. If sources disagree, report the conflict.
 Cite the ticket URL with a description section or comment ID when it supports a claim.
 Do not copy private ticket details into public documentation or the PR description.
 Do not infer shipped status from a Fix version. Do not invent commands, defaults, limits or examples.
