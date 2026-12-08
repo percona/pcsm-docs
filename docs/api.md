@@ -26,6 +26,7 @@ Starts the replication process.
 |-----------|------|----------|-------------|
 | `includeNamespaces` | string[] | No | List of namespaces to include in replication (for example, ["db.*", "db.collection"]) |
 | `excludeNamespaces` | string[] | No | List of namespaces to exclude from replication |
+| `namespaceMapping` | object | No | Maps source database names to target database names. Collection names stay the same. See [Map source databases](#map-source-databases). |
 | `cloneSkipPresplit` | boolean | No | Set to `true` to skip pre-splitting collections on the sharded target. {{pcsm.short}} still shards each collection with the source shard key. If you omit this field, {{pcsm.short}} uses the value from its startup configuration, which defaults to `false`. Available starting with version 1.1.0. See [Skip pre-splitting](sharding.md#skip-pre-splitting). |
 | `targetWriteConcern` | string | No | The write concern for data writes on the target during the initial clone and replication. Set it to `"majority"` or a positive integer from `"1"` to `"2147483647"`, passed as a string. {{pcsm.short}} rejects `"0"` and custom named write concerns. If you omit this field, {{pcsm.short}} uses `"majority"`. The `/resume` endpoint ignores this field. Available starting with version 1.1.0. See [Configure target write concern](install/usage.md#configure-target-write-concern) for usage and rollback risks. |
 | `replNumWorkers` | int | No | Controls how many concurrent replication worker goroutines PCSM uses to apply DML (insert/update/replace/delete) events to the target cluster.|
@@ -69,6 +70,46 @@ Example:
 ```json
 { "ok": true }
 ```
+
+#### Map source databases
+
+Use namespace mapping when you need a different database name on the target. Configure the mapping at the start of the run. You can't change the mapping during the run.
+
+Use a PCSM server that supports namespace mapping. A 1.1.0 server ignores `namespaceMapping`. The run then uses the original database names. In a high availability deployment, use the same supported PCSM version on every instance throughout the migration.
+
+To replicate selected collections from `dbA` to `dbB`, use one of these methods:
+
+=== "Command line"
+
+    ```bash
+    pcsm start --include-namespaces "dbA.*" --namespace-mapping "dbA=dbB"
+    ```
+
+=== "HTTP API"
+
+    ```bash
+    curl -X POST http://localhost:2242/start \
+      -H 'Content-Type: application/json' \
+      --data '{"includeNamespaces":["dbA.*"],"namespaceMapping":{"dbA":"dbB"}}'
+    ```
+
+Namespace filters match source names. PCSM clones `dbA.orders` into `dbB.orders`. PCSM applies subsequent changes to `dbB.orders`.
+
+Use explicit database names in the mapping. PCSM doesn't accept collection names or patterns as mapping entries. Unmapped databases keep their names. PCSM applies each mapping once. For example, with `a=b` and `b=c`, source `a` uses target `b`.
+
+Check `GET /status` for `"namespaceMapping": {"dbA": "dbB"}`. PCSM retains the mapping across pause and resume. Failover between instances on the same version also preserves the mapping.
+
+**Mapping collisions**
+
+A mapping collision occurs when two source databases resolve to the same target database at the same time. For example, `dbA=dbB` conflicts with a selected source database named `dbB` that has no mapping. No collision policy overrides a mapping collision.
+
+Collision policies handle existing target data separately. `failDbs` refuses an occupied mapped target database. `dropDbs` drops the occupied mapped target database before use.
+
+**Recovery**
+
+If a mapping collision or an overly long target namespace prevents the clone from starting, correct the mapping or filter. Then start the run again.
+
+If either error stops replication after the clone, `pcsm resume --from-failure` encounters the same error. Stop every PCSM instance. Perform a full reset. Start replication with the corrected mapping or filter. Treat any data that remains on the target as existing target data.
 
 ### POST /finalize
 
@@ -175,6 +216,7 @@ The following are response fields:
 | `lagTimeSeconds` | number | Current lag time in logical seconds between source and target clusters. |
 | `eventsRead` | number | Total number of events read from the source |
 | `eventsApplied` | number | Total number of events applied to the target |
+| `namespaceMapping` | object | Source-to-target database mapping for the run. PCSM omits this field if the run has no mapping. |
 | `lastReplicatedOpTime.ts` | string | The timestamp of the last replicated operation time.  |
 | `lastReplicatedOpTime.isoDate` | date.Time | The human-readable representation of the last replicated operation time.  |
 | `initialSync.completed` | boolean | Initial sync completion status |
@@ -186,7 +228,7 @@ The following are response fields:
 | `finalization.startedAt` | string | RFC3339 timestamp when finalization started (omitted when status restored from a recovered checkpoint) |
 | `finalization.completedAt` | string | RFC3339 timestamp when finalization completed (omitted while finalization in progress) |
 | `finalization.unsuccessfulIndexes` | array | List of indexes that were not finalized successfully (omitted when empty) |
-| `finalization.unsuccessfulIndexes[].namespace` | string | MongoDB namespace in `database.collection` format |
+| `finalization.unsuccessfulIndexes[].namespace` | string | Source namespace in `database.collection` format. The report also includes the target namespace if the names differ. |
 | `finalization.unsuccessfulIndexes[].indexName` | string | Index name |
 | `finalization.unsuccessfulIndexes[].keys` | object | Index key specification |
 | `finalization.unsuccessfulIndexes[].type` | string | Machine-readable failure category (`failed`, `incomplete`, `inconsistent`) |

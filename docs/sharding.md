@@ -169,6 +169,8 @@ The command shows the data distribution across the target shards.
 
 ## Usage
 
+With [namespace mapping](api.md#map-source-databases), PCSM applies sharding operations to the mapped target namespace. For a collection rename across source databases, PCSM resolves each endpoint separately. On a sharded target, a rename across the resolved databases requires an unsharded collection. Both resolved databases must share a primary shard.
+
 The commands and API endpoints for sharded cluster replication are the same as for replica set replication. The workflow follows the same stages as replica set replication. See [How {{pcsm.full_name}} works](intro.md#replication-workflows) for the complete workflow overview and [Use {{pcsm.full_name}}](install/usage.md) for detailed command instructions.
 
 ## Next steps
