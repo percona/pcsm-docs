@@ -24,6 +24,8 @@ This lets it compare user-facing intent and acceptance criteria with the impleme
 Account metadata and remote-link details are excluded from model input.
 Only process tickets approved for the configured model service. The prompt prohibits publishing credentials, customer details, or confidential ticket content.
 Two model passes draft and revise edits to existing Markdown pages.
+Before drafting, the worker reads relevant implementation Markdown at the same Git commit as the linked PR evidence. It prioritizes the release branch's CLI, API, and usage pages within the documentation input budget.
+After revision, the worker checks the edited pages against the canonical implementation excerpts for missing or conflicting user-facing behavior. It attempts one targeted repair when the audit identifies evidence-backed gaps and checks the repaired draft again. If coverage remains unverified, it flags human review in the draft PR. Vale and the strict build still validate the selected edits before publication.
 The worker runs Vale 3.24.0 with the committed target-branch configuration and styles, without `vale sync`.
 It blocks new errors and reports new warnings and suggestions in the run summary for human review.
 Baseline alerts match only unchanged lines and column spans, accounting for shifted line numbers.
