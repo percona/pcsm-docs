@@ -825,6 +825,8 @@ def notify(state, info, pr, outcome):
         body += '\n\nExisting work is preserved. Inspect the workflow run before retrying.'
     if outcome == 'documentation PR already exists':
         body += '\n\nA documentation PR for this ticket and release is already unmerged. No duplicate PR was created; please continue review on this PR.'
+    if state.data.get('continuation_pr_url'):
+        body += '\n\n[Stacked continuation draft](' + state.data['continuation_pr_url'] + ')'
     run_url = workflow_run_url()
     if run_url:
         body += f'\n\n[Workflow run]({run_url})'
@@ -1709,7 +1711,7 @@ def summarize_implementation(evidence):
     return needs_review
 
 
-def fit_draft_context(evidence, sources):
+def fit_draft_context(evidence, sources, remaining=None):
     """Reserve room for an edit proposal and preserve a review question for omitted evidence."""
     target = MAX_MODEL_INPUT_CHARS * 3 // 4
     if len(json.dumps(evidence)) <= target:
@@ -1748,10 +1750,12 @@ def fit_draft_context(evidence, sources):
             for item, candidates in findings:
                 item['research_findings'] = []
                 size = len(json.dumps({'research_findings': []}))
-                for finding in candidates:
+                for index, finding in enumerate(candidates):
                     size += len(json.dumps(finding)) + 2
                     if size > source_budget:
                         needs_review = True
+                        if remaining is not None and 'pr' in item:
+                            remaining.append({**item, 'research_findings': candidates[index:]})
                         break
                     item['research_findings'].append(finding)
     trim_optional_upstream_content(evidence, sources, target)
@@ -1936,7 +1940,8 @@ def draft_and_build(info, evidence, root):
             sources.add(reference['url'])
     evidence['allowed_claim_sources'] = sorted(sources)
     report_model_input_size(evidence, 'Selected source context')
-    needs_budget_review = fit_draft_context(evidence, sources)
+    remaining = []
+    needs_budget_review = fit_draft_context(evidence, sources, remaining)
     if needs_budget_review:
         evidence['input_budget_review_question'] = BUDGET_REVIEW_QUESTION
     proposal = validated_model_response(files, evidence, sources,
@@ -1960,6 +1965,65 @@ def draft_and_build(info, evidence, root):
     build_docs(checkout, root / 'baseline', image)
     validate_changed_markdown(checkout, changes)
     build_docs(checkout, root / 'site', image)
+    if remaining:
+        try:
+            continuation = draft_continuation(files | changes, evidence, remaining, reviewed)
+            if continuation:
+                second_review, second_changes = continuation
+                validate_changed_markdown(checkout, second_changes)
+                build_docs(checkout, root / 'continuation', image)
+                reviewed['_continuation'] = (second_review, second_changes)
+        except Exception as exc:
+            job_summary(f'The continuation did not produce a validated draft ({type(exc).__name__}). '
+                        'Publishing the first draft with its review question.')
+    return reviewed, changes
+
+
+def draft_continuation(files, evidence, remaining, first):
+    covered = {(claim['source'], claim['locator']) for claim in first['claims']}
+    context = {**evidence, 'implementation_prs': [], 'development_commits': [], 'upstream_references': []}
+    # Rank docs again using only the remaining research and the post-draft files.
+    summary = ' '.join(finding['finding'] for item in remaining for finding in item['research_findings'])
+    context['jira'] = {**evidence['jira'], 'summary': evidence['jira'].get('summary', '') + ' ' + summary[:10_000]}
+    context['documentation'] = {path: text for path, text in evidence['documentation'].items() if path not in files}
+    context['documentation_index'] = select_documentation(files, context, context['documentation'])
+    context['jira'] = evidence['jira']
+    context['first_draft_claims'] = first['claims']
+    sources = set()
+    locators = set()
+    limit = MAX_MODEL_INPUT_CHARS * 3 // 4
+    for item in remaining:
+        source = item['pr']['html_url']
+        selected = {**item, 'research_findings': []}
+        context['implementation_prs'].append(selected)
+        for finding in item['research_findings']:
+            locator = (source, finding['locator'])
+            if locator in covered:
+                continue
+            selected['research_findings'].append(finding)
+            if len(json.dumps(context)) > limit:
+                selected['research_findings'].pop()
+                continue
+            sources.add(source)
+            locators.add(locator)
+        if not selected['research_findings']:
+            context['implementation_prs'].pop()
+    if not locators:
+        return None
+    context['allowed_claim_sources'] = sorted(sources)
+    scope = ('Document only additional behavior supported by the supplied remaining findings. '
+             'Use the exact PR URL and finding locator in each claim. The documentation text already includes '
+             'the first draft. Do not repeat, rewrite, or remove its changes. '
+             'If there is no distinct verified documentation change, return a blocker without edits.')
+    draft = validated_model_response(files, context, sources, scope)
+    reviewed = validated_model_response(files, {'sources': context, 'proposal': draft}, sources,
+                                        scope + ' Review the exact edits and source claims.', minimal_style_pass=True)
+    if any((claim['source'], claim['locator']) not in locators for claim in reviewed['claims']):
+        raise Blocked('Continuation claims must cite a verified remaining finding.')
+    changes = apply_edits(files, reviewed, sources)
+    for edit in first['edits']:
+        if edit['path'] in changes and changes[edit['path']].count(edit['new']) < files[edit['path']].count(edit['new']):
+            raise Blocked('Continuation edits must preserve the first draft.')
     return reviewed, changes
 
 
@@ -1980,28 +2044,31 @@ def publish(info, proposal, changes, state, event, source_prs=()):
         if implementation_pr_changed(snapshot, refreshed):
             raise ImplementationPRChanged('Implementation PR changed during drafting; refreshing source evidence.')
     head = documentation_branch(info, event)
+    if '_continuation' in proposal:
+        second, second_changes = proposal['_continuation']
+        first_sha = create_draft_commit(info['issue']['key'], info['sha'], changes)
+        second_sha = create_draft_commit(info['issue']['key'], first_sha, second_changes)
+        drafts = []
+        for draft_head, draft_base, sha, draft, edits in (
+            (head, info['base'], first_sha, proposal, changes),
+            (head + '-part-2', head, second_sha, second, second_changes),
+        ):
+            body = draft_body(info, draft)
+            blob = gh('git/blobs', 'POST', {'content': body, 'encoding': 'utf-8'})['sha']
+            drafts.append({'head': draft_head, 'base': draft_base, 'sha': sha, 'body': blob,
+                           'files': digest(sorted(edits))})
+        state.data['stack'] = {'release_sha': info['sha'], 'drafts': drafts}
+        state.save()
+        return publish_stack(info, state, event)[0]
     state.data['head'] = head
     state.data['stages']['publication'] = 'starting'
     state.save()
-    commit = gh('git/commits/' + info['sha'])
-    tree = gh('git/trees', 'POST', {'base_tree': commit['tree']['sha'], 'tree': [
-        {'path': p, 'mode': '100644', 'type': 'blob', 'content': c} for p, c in changes.items()]})
-    new_commit = gh('git/commits', 'POST', {'message': info['issue']['key'] + ': draft feature documentation',
-                                         'tree': tree['sha'], 'parents': [info['sha']]})
+    new_commit = create_draft_commit(info['issue']['key'], info['sha'], changes)
     # A pre-existing head is never overwritten. Reconcile an interrupted run manually.
-    gh('git/refs', 'POST', {'ref': 'refs/heads/' + head, 'sha': new_commit['sha']})
-    claims = '\n'.join('| ' + ' | '.join(str(c[k]).replace('|', '\\|').replace('\n', ' ') for k in ['claim', 'source', 'locator']) + ' |'
-                       for c in proposal['claims'])
-    marker = AUTOMATION_PR_MARKER + '\n'
-    body = (marker + proposal['summary'] + '\n\nJira: ' + SITE + '/browse/' + info['issue']['key']
-            + '\n\n### Claim-to-source map\n\n| Claim | Source | Locator |\n| --- | --- | --- |\n' + claims)
-    clarifications = proposal.get('clarifications', [])
-    if clarifications:
-        body += ('\n\n### Needs SME input before publication\n\n'
-                 + '\n'.join('- ' + question.strip() for question in clarifications))
+    gh('git/refs', 'POST', {'ref': 'refs/heads/' + head, 'sha': new_commit})
     title = '[Automation] [Doc] ' + info['issue']['key'] + ': feature documentation'
     pr = gh('pulls', 'POST', {'head': head, 'base': info['base'], 'draft': True,
-                              'title': title, 'body': body})
+                              'title': title, 'body': draft_body(info, proposal)})
     saved = gh('pulls/' + str(pr['number']))
     if not saved['draft'] or saved['head']['ref'] != head or saved['base']['ref'] != info['base']:
         raise Blocked('PR read-back did not match expected draft/head/base.')
@@ -2014,16 +2081,113 @@ def publish(info, proposal, changes, state, event, source_prs=()):
     return saved
 
 
-def followups(info, pr, state):
+def create_draft_commit(key, parent, changes):
+    commit = gh('git/commits/' + parent)
+    tree = gh('git/trees', 'POST', {'base_tree': commit['tree']['sha'], 'tree': [
+        {'path': p, 'mode': '100644', 'type': 'blob', 'content': c} for p, c in changes.items()]})
+    return gh('git/commits', 'POST', {'message': key + ': draft feature documentation',
+                                     'tree': tree['sha'], 'parents': [parent]})['sha']
+
+
+def draft_body(info, proposal):
+    claims = '\n'.join('| ' + ' | '.join(str(c[k]).replace('|', '\\|').replace('\n', ' ') for k in ['claim', 'source', 'locator']) + ' |'
+                       for c in proposal['claims'])
+    marker = AUTOMATION_PR_MARKER + '\n'
+    body = (marker + proposal['summary'] + '\n\nJira: ' + SITE + '/browse/' + info['issue']['key']
+            + '\n\n### Claim-to-source map\n\n| Claim | Source | Locator |\n| --- | --- | --- |\n' + claims)
+    clarifications = proposal.get('clarifications', [])
+    if clarifications:
+        body += ('\n\n### Needs SME input before publication\n\n'
+                 + '\n'.join('- ' + question.strip() for question in clarifications))
+    return body
+
+
+def stack_pr(head, base):
+    owner = REPO.split('/')[0]
+    candidates = gh_pages('pulls?state=all&head=' + quote(owner + ':' + head, safe='')
+                          + '&base=' + quote(base, safe=''))
+    matches = [pr for pr in candidates if pr['head']['ref'] == head and pr['base']['ref'] == base
+               and (pr['head'].get('repo') or {}).get('full_name', '').lower() == REPO.lower()]
+    if len(matches) > 1:
+        raise Blocked('Multiple PRs match a documentation stack branch. Review the existing PRs.')
+    return matches[0] if matches else None
+
+
+def publish_stack(info, state, event):
+    """Resume a validated pair from immutable commit and PR-body objects."""
+    stack = state.data['stack']
+    primary, continuation = stack['drafts']
+    head = documentation_branch(info, event)
+    if (primary['head'], primary['base'], continuation['head'], continuation['base']) != (
+            head, info['base'], head + '-part-2', head):
+        raise Blocked('The stored documentation stack does not match the release or event.')
+    prs = []
+    for index, draft in enumerate((primary, continuation)):
+        marker = f'<!-- pcsm-docs-stack:{state.key}:{index + 1} -->'
+        if draft.get('number'):
+            pr = gh('pulls/' + str(draft['number']))
+            if marker not in (pr.get('body') or '') or pr['html_url'] != draft['url']:
+                raise Blocked('A recorded documentation stack PR could not be verified.')
+        else:
+            pr = stack_pr(draft['head'], draft['base'])
+            if not pr:
+                parent_sha = stack['release_sha'] if index == 0 else primary['sha']
+                if current_lock_sha(draft['base']) != parent_sha:
+                    raise Blocked('The parent branch changed before the stacked draft could be opened.')
+                actual = current_lock_sha(draft['head'])
+                if actual is None:
+                    try:
+                        gh('git/refs', 'POST', {'ref': 'refs/heads/' + draft['head'], 'sha': draft['sha']})
+                    except ApiError as exc:
+                        if exc.status != 422 or current_lock_sha(draft['head']) != draft['sha']:
+                            raise
+                elif actual != draft['sha']:
+                    raise Blocked('The documentation stack branch points to a different commit.')
+                blob = gh('git/blobs/' + draft['body'])
+                body = base64.b64decode(blob['content']).decode()
+                if index:
+                    body += '\n\nStacked on ' + prs[0]['html_url'] + '.'
+                title = f"[Automation] [Doc] {info['issue']['key']}: feature documentation ({index + 1}/2)"
+                try:
+                    created = gh('pulls', 'POST', {'head': draft['head'], 'base': draft['base'], 'draft': True,
+                                                  'title': title, 'body': marker + '\n' + body})
+                except ApiError as exc:
+                    if exc.status != 422:
+                        raise
+                    created = stack_pr(draft['head'], draft['base'])
+                    if not created:
+                        raise
+                pr = gh('pulls/' + str(created['number']))
+            if (marker not in (pr.get('body') or '') or not pr['draft'] or pr['head']['ref'] != draft['head']
+                    or pr['head']['sha'] != draft['sha'] or pr['base']['ref'] != draft['base']):
+                raise Blocked('Stacked PR read-back did not match the verified draft.')
+            remote_files = sorted(f['filename'] for f in gh_pages(f"pulls/{pr['number']}/files"))
+            if digest(remote_files) != draft['files']:
+                raise Blocked('Stacked PR file list verification failed.')
+            draft.update(number=pr['number'], url=pr['html_url'])
+            state.save()
+        prs.append(pr)
+        if index == 0:
+            state.data['pr_url'] = pr['html_url']
+            # Link the first draft even when the continuation is interrupted.
+            if state.data['stages'].get('primary_backlink') != 'verified':
+                followups(info, pr, state, stage='primary_backlink')
+    state.data['continuation_pr_url'] = prs[1]['html_url']
+    state.data['stages']['publication'] = 'verified'
+    state.save()
+    return prs
+
+
+def followups(info, pr, state, stage='backlink', title='Documentation draft PR'):
     links = jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink")
     if not any(link.get('object', {}).get('url') == pr['html_url'] for link in links):
         jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink", 'POST', {
             'globalId': 'pcsm-docs-pr:' + str(pr['number']),
-            'object': {'url': pr['html_url'], 'title': 'Documentation draft PR'}})
+            'object': {'url': pr['html_url'], 'title': title}})
     verified = jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink")
     if not any(link.get('object', {}).get('url') == pr['html_url'] for link in verified):
         raise Blocked('Jira backlink was not verified.')
-    state.data['stages']['backlink'] = 'verified'
+    state.data['stages'][stage] = 'verified'
     state.data['stages']['review'] = 'deferred'
     state.save()
 
@@ -2146,6 +2310,10 @@ def process(event):
             job_summary('Completed event has no lock ownership marker; no lock was changed. '
                         'Any stale lock requires manual reconciliation.')
         return state.data
+    if state.data['status'] == 'running' and state.data.get('stack'):
+        # The Actions concurrency group guarantees the interrupted job has exited.
+        # A prepared stack can reconcile its exact branches and PRs on replay.
+        state.data['status'] = 'retryable'
     if state.data['status'] not in {'new', 'retryable', 'locking'}:
         raise Blocked('Previous attempt requires manual reconciliation. No automatic replay of uncertain writes.')
     info = verify(event)
@@ -2161,12 +2329,18 @@ def process(event):
         state.save()
         job_summary('Documentation processing started. Outcomes appear here and on the verified documentation PR.')
         phase = 'PR lookup'
-        pr = existing_pr(info)
-        existing_unmerged_pr = pr is not None
+        continuation = None
+        if state.data.get('stack'):
+            phase = 'stack publication'
+            pr, continuation = publish_stack(info, state, event)
+        else:
+            pr = existing_pr(info)
+        existing_unmerged_pr = pr is not None and not state.data.get('stack')
         if pr:
             state.data['pr_url'] = pr['html_url']
             state.save()
-            job_summary('Documentation PR already exists: ' + pr['html_url'] + '. No duplicate was created.')
+            if existing_unmerged_pr:
+                job_summary('Documentation PR already exists: ' + pr['html_url'] + '. No duplicate was created.')
         if not pr:
             for refresh in range(SOURCE_REFRESH_LIMIT + 1):
                 phase = 'implementation research'
@@ -2192,6 +2366,7 @@ def process(event):
                             proposal['clarifications'] = questions[:9] + [development_gap]
                 if source_changed:
                     add_source_change_question(proposal)
+                    proposal.pop('_continuation', None)
                     job_summary('Source PRs changed repeatedly. Publishing the best-effort draft with an explicit human-review question.')
                 phase = 'PR publication'
                 try:
@@ -2205,17 +2380,35 @@ def process(event):
                         continue
                     # Publication is a draft for human review; do not drop the event over source churn.
                     add_source_change_question(proposal)
+                    proposal.pop('_continuation', None)
                     job_summary('Source PRs changed again at publication. Publishing the draft with an explicit human-review question.')
                     pr = publish(info, proposal, changes, state, event, [])
                 break
+        if state.data.get('stack') and continuation is None:
+            continuation = state.data['stack']['drafts'][1]
+            continuation = {'number': continuation['number'], 'html_url': continuation['url']}
+        elif pr and not continuation and '<!-- pcsm-docs-stack:' in (pr.get('body') or ''):
+            marker = re.search(r'<!-- pcsm-docs-stack:([a-f0-9]+):1 -->', pr['body'])
+            if marker:
+                head = pr['head']['ref']
+                candidate = stack_pr(head + '-part-2', head)
+                if candidate and f'<!-- pcsm-docs-stack:{marker[1]}:2 -->' in (candidate.get('body') or ''):
+                    continuation = candidate
         phase = 'eligibility recheck'
         current = verify(event)
         if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):
             raise Blocked('Eligibility or base changed before PR follow-ups; review a fresh run.')
         state.data['pr_url'] = pr['html_url']
+        if continuation:
+            state.data['continuation_pr_url'] = continuation['html_url']
         state.save()
         phase = 'Jira backlink'
-        followups(info, pr, state)
+        if continuation:
+            if state.data['stages'].get('primary_backlink') != 'verified':
+                followups(info, pr, state, stage='primary_backlink')
+            followups(info, continuation, state, title='Stacked documentation draft PR')
+        else:
+            followups(info, pr, state)
         phase = 'PR outcome comment'
         notify(state, info, pr, 'documentation PR already exists' if existing_unmerged_pr else 'draft ready for human review')
         phase = 'final checkpoint'
@@ -2240,7 +2433,8 @@ def process(event):
                         'Inspect the persisted checkpoint and publication before manual recovery; '
                         'automatic replay is not promised.')
             raise
-        retryable = phase in {'PR lookup', 'implementation research', 'draft and documentation build'} or (
+        retryable = bool(state.data.get('stack')) or phase in {
+            'PR lookup', 'implementation research', 'draft and documentation build'} or (
             phase == 'PR publication' and state.data.get('stages', {}).get('publication') != 'starting')
         state.data['status'] = 'retryable' if retryable else 'blocked'
         state.data['last_error'] = str(exc) if isinstance(exc, Blocked) else 'Unexpected worker failure.'
@@ -2252,7 +2446,7 @@ def process(event):
                 release_lock(lock, lock_sha)
                 job_summary('This preparation failure is retryable. Replay the same captured event after '
                             'correcting the issue, while it remains eligible.')
-            if pr:
+            if pr and not state.data.get('stack'):
                 state.data['pr_url'] = pr['html_url']
                 notify(state, info, pr, 'blocked')
             elif not retryable:
@@ -2273,7 +2467,7 @@ if __name__ == '__main__':
             print('Validated event, Jira history, board, Needs Doc, Fix version and documentation branch. No writes performed.')
         elif mode == 'process':
             result = process(EVENT)
-            print(json.dumps({k: result[k] for k in ('status', 'pr_url', 'stages') if k in result}))
+            print(json.dumps({k: result[k] for k in ('status', 'pr_url', 'continuation_pr_url', 'stages') if k in result}))
         else:
             raise Blocked('Unknown mode.')
     except Exception as exc:
