@@ -695,6 +695,18 @@ class EvidenceAndMatching(unittest.TestCase):
         with patch.object(w, 'gh_pages', return_value=[ignored]):
             self.assertIsNone(w.existing_pr(info))
 
+    def test_wontfix_label_skips_closed_candidate_and_allows_new_pr(self):
+        info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
+        wontfix = {'title': '[Automation] [Doc] PCSM-436: dismissed draft',
+                   'labels': [{'name': 'WontFix'}],
+                   'base': {'ref': '1.2.0'}, 'state': 'closed'}
+        valid = {'title': '[Automation] [Doc] PCSM-436: replacement',
+                 'base': {'ref': '1.2.0'}, 'state': 'open'}
+        with patch.object(w, 'gh_pages', return_value=[wontfix, valid]):
+            self.assertIs(w.existing_pr(info), valid)
+        with patch.object(w, 'gh_pages', return_value=[wontfix]):
+            self.assertIsNone(w.existing_pr(info))
+
     def test_existing_pr_requires_exact_ticket_and_release_branch(self):
         info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
         wrong_ticket = {'title': '[Doc] PCSM-4360: docs',

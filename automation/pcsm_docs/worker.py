@@ -35,6 +35,7 @@ LOCK_VERIFY_ATTEMPTS = 5
 LOCK_VERIFY_DELAY_SECONDS = 1
 AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
 IGNORE_EXISTING_PR_LABEL = 'pcsm-docs-ignore-existing'
+WONTFIX_PR_LABEL = 'wontfix'
 UPSTREAM_REFERENCE_PATHS = {
     'docs.percona.com': ('/',),
     'www.mongodb.com': ('/docs/',),
@@ -662,7 +663,10 @@ def existing_pr(info):
     for pr in gh_pages('pulls?state=all'):
         labels = pr.get('labels') or []
         if any(
-            isinstance(label, dict) and label.get('name') == IGNORE_EXISTING_PR_LABEL
+            isinstance(label, dict)
+            and str(label.get('name', '')).casefold() in {
+                IGNORE_EXISTING_PR_LABEL.casefold(), WONTFIX_PR_LABEL,
+            }
             for label in labels
         ):
             continue
