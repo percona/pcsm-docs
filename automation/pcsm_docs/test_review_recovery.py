@@ -183,6 +183,57 @@ class Evidence(unittest.TestCase):
         self.assertEqual(ref['status'], 'content_budget_exceeded')
         self.assertNotIn(url, allowed)
 
+    def test_oversized_implementation_reaches_build_with_source_and_review_question(self):
+        jira_url = w.SITE + '/browse/PCSM-232'
+        pr_url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
+        evidence = {'jira': {'url': jira_url, 'summary': 'Resume checkpoint synchronization'},
+                    'implementation_prs': [{'pr': {'html_url': pr_url, 'merged': True,
+                                                   'base': {'ref': '1.2.0'}},
+                                            'files': [{'filename': 'resume.go', 'patch':
+                                                       'resume from checkpoint\n' + 'x' * 510_000}]}]}
+        proposal = {'blocker': '', 'summary': 'Explain resume behavior.', 'clarifications': [],
+                    'edits': [{'path': 'docs/resume.md', 'old': 'Old.', 'new': 'Resume from a checkpoint.'}],
+                    'claims': [{'claim': 'Resume uses a checkpoint', 'source': pr_url, 'locator': 'resume.go'}]}
+        batch_calls = []
+        draft_calls = []
+
+        def model(payload, instruction, **kwargs):
+            self.assertLessEqual(len(json.dumps(payload)), w.MAX_MODEL_INPUT_CHARS)
+            if kwargs.get('schema') is w.RESEARCH_SCHEMA:
+                batch_calls.append(payload)
+                findings = []
+                if any('resume from checkpoint' in row['content'] for row in payload['records']):
+                    findings = [{'finding': 'Resume uses a checkpoint', 'locator': 'resume.go',
+                                 'quote': 'resume from checkpoint'},
+                                {'finding': 'Unverified behavior', 'locator': 'resume.go',
+                                 'quote': 'not in the source'}]
+                return {'findings': findings}
+            context = payload.get('sources', payload)
+            draft_calls.append(context)
+            self.assertEqual(context['documentation']['docs/resume.md'], '# Resume checkpoint\n\nOld.')
+            self.assertIn('docs/unrelated.md', context['documentation_index'])
+            self.assertNotIn('docs/unrelated.md', context['documentation'])
+            self.assertEqual(context['implementation_prs'][0]['pr']['html_url'], pr_url)
+            self.assertEqual(context['implementation_prs'][0]['research_findings'], [
+                {'finding': 'Resume uses a checkpoint', 'locator': 'resume.go', 'quote': 'resume from checkpoint'}])
+            return copy.deepcopy(proposal)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            docs = root / 'docs/docs'
+            docs.mkdir(parents=True)
+            (docs / 'resume.md').write_text('# Resume checkpoint\n\nOld.')
+            (docs / 'unrelated.md').write_text('# Unrelated\n' + 'z' * 90_000)
+            with patch.object(w, 'command'), patch.object(w, 'build_image'), patch.object(w, 'build_docs') as build, \
+                    patch.object(w, 'validate_changed_markdown'), patch.object(w, 'model_response', side_effect=model):
+                reviewed, changes = w.draft_and_build({'sha': 'base'}, evidence, root)
+        self.assertGreater(len(batch_calls), 1)
+        self.assertEqual(len(draft_calls), 2)
+        self.assertEqual(build.call_count, 2)
+        self.assertIn(w.BUDGET_REVIEW_QUESTION, reviewed['clarifications'])
+        self.assertEqual(changes, {'docs/resume.md': '# Resume checkpoint\n\nResume from a checkpoint.'})
+        self.assertIn('patch', evidence['implementation_prs'][0]['files'][0])
+
     def test_invalid_proposal_correction_uses_trimmed_evidence_and_sources(self):
         url = 'https://docs.python.org/3/library/pathlib.html'
         jira_url = 'https://perconadev.atlassian.net/browse/PCSM-436'
