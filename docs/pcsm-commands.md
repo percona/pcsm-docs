@@ -42,9 +42,13 @@ $ pcsm status --port 3000
 
 Starts cluster replication.
 
+Before you start replication, [review the target data](install/usage.md#start-the-replication).
+
 ```{.bash data-prompt="$"$}
 $ pcsm start
 ```
+
+After `pcsm start` returns, run `pcsm status` to check the run state.
 
 To start a filtered replication, pass the namespaces (databases and collections) that you want to include/exclude from replication. 
 

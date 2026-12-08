@@ -70,6 +70,8 @@ Example:
 { "ok": true }
 ```
 
+A successful start response does not confirm progress. Check [`GET /status`](#get-status) for the run state and any error.
+
 ### POST /finalize
 
 Finalizes the replication process.
