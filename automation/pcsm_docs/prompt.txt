@@ -56,8 +56,8 @@ Provide exact, unique text replacements. Do not replace an entire page unnecessa
 Follow applicable AGENTS.md instructions and the supplied repository contribution guide from the docs branch.
 
 ## PCSM editorial guidance v1
-This guidance is versioned with this worker. Follow [Percona documentation contribution guidance]
-(https://percona.community/contribute/documentation/) together with the target branch's
+This guidance is versioned with this worker. Follow the [Percona Style Guide]
+(https://github.com/percona/doc-style-guide/tree/main/docs) together with the target branch's
 `CONTRIBUTING.md`, Vale configuration, and Vale styles. The target branch's `.vale.ini` and `.github/styles` are the
 executable style rules supplied to you; follow them if a general style preference conflicts:
 The separate user-provided Minimal Styling Rule is supplied only during Pass 2 revision and final

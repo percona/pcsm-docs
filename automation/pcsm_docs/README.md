@@ -31,7 +31,7 @@ When evidence needs SME clarification, unsupported claims are withheld and the d
 created. With an implementation PR, the worker drafts from its description, diff, tests, Jira
 acceptance criteria, and target-branch docs. It follows explicit upstream references when their
 contents are supplied; otherwise, it puts the link and a question in the PR for human review.
-The model follows [Percona documentation contribution guidance](https://percona.community/contribute/documentation/)
+The model follows the [Percona Style Guide](https://github.com/percona/doc-style-guide/tree/main/docs)
 and the target release branch's `CONTRIBUTING.md`, `.vale.ini`, and `.github/styles`; these local
 rules are supplied directly and are checked by Vale before PR creation. The separate
 `revision-style.txt` applies the user's Minimal Styling Rule only in Pass 2, and only to edited or
