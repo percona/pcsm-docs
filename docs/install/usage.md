@@ -11,7 +11,7 @@ You can interact with {{pcsm.full_name}} using the command-line interface or via
 For command-line subcommands, responses are written to `stdout` while logs and errors are written to `stderr`. For details on capturing command output, see [Logging](../logging.md).
 
 !!! warning "Check existing target data before starting replication"
-    The default `failDbs` policy fails when a target database is already occupied. Use `failColls` to keep unrelated collections in an occupied target database. The `dropDbs` policy deletes the entire occupied target database, including collections outside the replication filter. See [Existing target data](../api.md#existing-target-data).
+    The default `failDbs` policy fails when a target database is already occupied. Use `failColls` to keep unrelated collections in an occupied target database. The `dropDbs` policy deletes the entire occupied target database, including collections outside the replication filter. After the initial clone, a source `dropDatabase` event can delete a target database the run uses under `failDbs` or `dropDbs`. A partial namespace filter does not prevent the full database drop. See [Existing target data](../api.md#existing-target-data) and [source `dropDatabase` behavior](../api.md#source-dropdatabase-events).
 
 ## Start the replication
 

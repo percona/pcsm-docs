@@ -117,6 +117,18 @@ Set `nsCollisionResolution` in the request body or use `pcsm start --ns-collisio
 | `dropDbs` | Drops the entire occupied target database on first use, including collections outside the replication filter. |
 | `dropColls` | Drops and recreates each collection the run copies or recreates. |
 
+Collision checks do not detect or coordinate with other writers. Keep other writers out of target databases under `failDbs` and `dropDbs`. Under `failColls`, keep other writers away from collection names the run uses.
+
+##### Source `dropDatabase` events
+
+Source `dropDatabase` events affect the mapped target database. Namespace filters match source names.
+
+| Policy | After the initial clone | During the initial clone |
+|---|---|---|
+| `failDbs`, `dropDbs` | PCSM drops the target database used by the run, even when the filter selects only some source collections. | PCSM drops selected collections only. |
+| `failColls` | PCSM drops only the collections and views this run created in the target database. | PCSM drops those collections and views when the filter selects the source database. |
+| `dropColls` | PCSM drops all target collections and views only when the filter selects the full source database. | PCSM drops all target collections and views only when the filter selects the full source database. |
+
 ##### Mapping failures and recovery
 
 A mapping collision occurs when two source databases resolve to the same target database at the same time. For example, `dbA=dbB` can conflict with an unmapped source database named `dbB`. The collision fails the run under every policy before the second source database writes there.
