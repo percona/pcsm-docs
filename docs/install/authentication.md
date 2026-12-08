@@ -33,6 +33,17 @@ You need to create users in both source and target clusters. You will use these 
       });
     ```
 
+## Privileges for Feature Compatibility Version (FCV) validation
+
+!!! admonition "Version added: 1.2.0"
+
+The MongoDB users that PCSM uses must be able to read the FCV on both the source and target clusters. The built-in roles in the examples above include the needed access. If you use custom roles, grant the privilege that matches each cluster's topology:
+
+- **Replica sets:** the user needs the `getParameter` action on the cluster. Built-in roles that grant this action include `clusterMonitor`, `backup`, `restore`, `clusterAdmin`, and `root`.
+- **Sharded clusters:** PCSM reads the FCV through `mongos`. Custom roles need the `find` action on `admin.system.version` (`db: "admin"`, `collection: "system.version"`). On self-managed clusters, the `backup` role in the source example and the `restore` role in the target example already grant this access. `clusterMonitor` alone does not.
+
+If these privileges are missing, PCSM cannot start and reports an authorization error. For details about MongoDB built-in roles, see the [MongoDB documentation](https://www.mongodb.com/docs/manual/reference/built-in-roles/).
+
 ## Set MongoDB connection string URI
 
 {{pcsm.full_name}} authenticates in source and target clusters using the MongoDB Connection string URI. It has the following format:
