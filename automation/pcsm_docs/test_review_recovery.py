@@ -13,6 +13,91 @@ import worker as w
 from test_worker import event, FixtureState
 
 
+class StackReplay(unittest.TestCase):
+    def test_replay_after_second_pr_response_is_lost_links_both_without_duplicates(self):
+        transition = event()
+        state = FixtureState()
+        info = {'issue': {'key': transition['issue_key']}, 'release': '1.2.0', 'base': '1.2.0', 'sha': 'release-sha'}
+        head = w.documentation_branch(info, transition)
+        refs = {info['base']: info['sha']}
+        opened, blobs, links = [], {}, {}
+        first_files = {'docs/setup.md': 'First draft.'}
+        second_files = {'docs/resume.md': 'Continuation.'}
+        proposal = {'summary': 'Describe setup.', 'claims': [], '_continuation': (
+            {'summary': 'Describe resume behavior.', 'claims': []}, second_files)}
+
+        def github(path, method='GET', body=None, **kwargs):
+            if path == 'git/blobs' and method == 'POST':
+                sha = str(len(blobs) + 1)
+                blobs[sha] = base64.b64encode(body['content'].encode()).decode()
+                return {'sha': sha}
+            if path.startswith('git/blobs/'):
+                return {'content': blobs[path.split('/')[-1]]}
+            if path == 'git/refs' and method == 'POST':
+                refs[body['ref'].removeprefix('refs/heads/')] = body['sha']
+                return {}
+            if path == 'pulls' and method == 'POST':
+                number = len(opened) + 1
+                opened.append({'number': number, 'html_url': f'https://github.com/{w.REPO}/pull/{number}',
+                               'draft': body['draft'], 'body': body['body'], 'base': {'ref': body['base']},
+                               'head': {'ref': body['head'], 'sha': refs[body['head']],
+                                        'repo': {'full_name': w.REPO}}})
+                if number == 2:
+                    raise w.ApiError(502)
+                return opened[-1]
+            if path.startswith('pulls/'):
+                return opened[int(path.split('/')[-1]) - 1]
+            self.fail(f'Unexpected GitHub call: {method} {path}')
+
+        def github_pages(path, **kwargs):
+            if path.startswith('pulls?'):
+                from urllib.parse import parse_qs, urlsplit
+                query = parse_qs(urlsplit(path).query)
+                return [pr for pr in opened if pr['head']['ref'] == query['head'][0].split(':', 1)[1]
+                        and pr['base']['ref'] == query['base'][0]]
+            return [{'filename': 'docs/setup.md' if path == 'pulls/1/files' else 'docs/resume.md'}]
+
+        def jira(path, method='GET', body=None):
+            if method == 'POST':
+                links[body['globalId']] = body
+            return list(links.values())
+
+        with ExitStack() as patches:
+            for mock in (
+                patch.object(w, 'required', return_value='true'),
+                patch.object(w, 'verify', return_value=info),
+                patch.object(w, 'State', return_value=state),
+                patch.object(w, 'ensure_state_branch'),
+                patch.object(w, 'acquire_ticket_lock', return_value='lock-owner'),
+                patch.object(w, 'release_lock'),
+                patch.object(w, 'existing_pr', return_value=None),
+                patch.object(w, 'collect_sources', return_value={'implementation_prs': []}),
+                patch.object(w, 'draft_and_build', return_value=(proposal, first_files)),
+                patch.object(w, 'create_draft_commit', side_effect=['first-sha', 'second-sha']),
+                patch.object(w, 'current_lock_sha', side_effect=refs.get),
+                patch.object(w, 'gh', side_effect=github),
+                patch.object(w, 'gh_pages', side_effect=github_pages),
+                patch.object(w, 'jira', side_effect=jira),
+                patch.object(w, 'notify'),
+            ):
+                patches.enter_context(mock)
+            with self.assertRaises(w.ApiError):
+                w.process(transition)
+            self.assertEqual(state.data['status'], 'retryable')
+            self.assertEqual(list(links), ['pcsm-docs-pr:1'])
+            result = w.process(transition)
+            self.assertEqual(w.process(transition), result)
+            self.assertEqual(w.draft_and_build.call_count, 1)
+            self.assertEqual(w.create_draft_commit.call_args_list[1].args, (transition['issue_key'], 'first-sha', second_files))
+        self.assertEqual([pr['base']['ref'] for pr in opened], ['1.2.0', head])
+        self.assertEqual([pr['head']['ref'] for pr in opened], [head, head + '-part-2'])
+        self.assertEqual([pr['draft'] for pr in opened], [True, True])
+        self.assertEqual(list(links), ['pcsm-docs-pr:1', 'pcsm-docs-pr:2'])
+        self.assertEqual(result['status'], 'completed')
+        self.assertEqual(result['pr_url'], opened[0]['html_url'])
+        self.assertEqual(result['continuation_pr_url'], opened[1]['html_url'])
+
+
 class Evidence(unittest.TestCase):
     def setUp(self):
         w.PUBLIC_SOURCE_REPOSITORIES.clear()
@@ -182,6 +267,104 @@ class Evidence(unittest.TestCase):
         self.assertNotIn('content', ref)
         self.assertEqual(ref['status'], 'content_budget_exceeded')
         self.assertNotIn(url, allowed)
+
+    def test_continuation_uses_only_new_verified_findings_and_preserves_first_draft(self):
+        source = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
+        path = 'docs/resume.md'
+        first = {'edits': [{'path': path, 'old': 'Setup steps.', 'new': 'New setup.'}],
+                 'claims': [{'source': source, 'locator': 'setup.go', 'claim': 'Setup'}]}
+        remaining = [{'pr': {'html_url': source}, 'research_findings': [
+            {'locator': 'setup.go', 'finding': 'Setup', 'quote': 'setup'},
+            {'locator': 'resume.go', 'finding': 'Resume', 'quote': 'checkpoint'}]}]
+        evidence = {'jira': {'summary': 'Resume operations'}, 'documentation': {}}
+        files = {path: '# Resume\n\nNew setup.\n\nResume steps.'}
+        proposal = {'blocker': '', 'claims': [{'source': source, 'locator': 'resume.go', 'claim': 'Resume'}],
+                    'edits': [{'path': path, 'old': 'Resume steps.', 'new': 'Resume from a checkpoint.'}]}
+        with patch.object(w, 'validated_model_response', return_value=proposal) as model:
+            _, changes = w.draft_continuation(files, evidence, remaining, first)
+        self.assertIn('New setup.\n\nResume from a checkpoint.', changes[path])
+        context = model.call_args_list[0].args[1]
+        self.assertEqual(context['documentation'][path], files[path])
+        self.assertEqual([f['locator'] for f in context['implementation_prs'][0]['research_findings']], ['resume.go'])
+        proposal['edits'][0]['old'] = 'New setup.'
+        with patch.object(w, 'validated_model_response', return_value=proposal), \
+                self.assertRaisesRegex(w.Blocked, 'preserve the first draft'):
+            w.draft_continuation(files, evidence, remaining, first)
+        remaining[0]['research_findings'].pop()
+        with patch.object(w, 'validated_model_response') as model:
+            self.assertIsNone(w.draft_continuation(files, evidence, remaining, first))
+            model.assert_not_called()
+
+    def test_first_draft_budget_retains_overflow_findings_for_the_continuation(self):
+        source = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
+        evidence = {'jira': {'summary': 'Resume'}, 'implementation_prs': [
+            {'pr': {'html_url': source}, 'files': [{'patch': 'x' * 10_000}]}]}
+        findings = [{'locator': f'resume.go:{i}', 'finding': f'Finding {i}', 'quote': 'Exact evidence. ' * 20}
+                    for i in range(40)]
+        remaining = []
+
+        def summarize(context):
+            context['implementation_prs'] = [{'pr': {'html_url': source}, 'research_findings': findings}]
+            return False
+
+        with patch.object(w, 'MAX_MODEL_INPUT_CHARS', 10_000), \
+                patch.object(w, 'summarize_implementation', side_effect=summarize):
+            self.assertTrue(w.fit_draft_context(evidence, {source}, remaining))
+        first = evidence['implementation_prs'][0]['research_findings']
+        self.assertTrue(first)
+        self.assertEqual(remaining[0]['pr']['html_url'], source)
+        self.assertEqual(first + remaining[0]['research_findings'], findings)
+
+    def test_oversized_implementation_reaches_build_with_source_and_review_question(self):
+        jira_url = w.SITE + '/browse/PCSM-232'
+        pr_url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
+        evidence = {'jira': {'url': jira_url, 'summary': 'Resume checkpoint synchronization'},
+                    'implementation_prs': [{'pr': {'html_url': pr_url, 'merged': True,
+                                                   'base': {'ref': '1.2.0'}},
+                                            'files': [{'filename': 'resume.go', 'patch':
+                                                       'resume from checkpoint\n' + 'x' * 510_000}]}]}
+        proposal = {'blocker': '', 'summary': 'Explain resume behavior.', 'clarifications': [],
+                    'edits': [{'path': 'docs/resume.md', 'old': 'Old.', 'new': 'Resume from a checkpoint.'}],
+                    'claims': [{'claim': 'Resume uses a checkpoint', 'source': pr_url, 'locator': 'resume.go'}]}
+        batch_calls = []
+        draft_calls = []
+
+        def model(payload, instruction, **kwargs):
+            self.assertLessEqual(len(json.dumps(payload)), w.MAX_MODEL_INPUT_CHARS)
+            if kwargs.get('schema') is w.RESEARCH_SCHEMA:
+                batch_calls.append(payload)
+                findings = []
+                if any('resume from checkpoint' in row['content'] for row in payload['records']):
+                    findings = [{'finding': 'Resume uses a checkpoint', 'locator': 'resume.go',
+                                 'quote': 'resume from checkpoint'},
+                                {'finding': 'Unverified behavior', 'locator': 'resume.go',
+                                 'quote': 'not in the source'}]
+                return {'findings': findings}
+            context = payload.get('sources', payload)
+            draft_calls.append(context)
+            self.assertEqual(context['documentation']['docs/resume.md'], '# Resume checkpoint\n\nOld.')
+            self.assertIn('docs/unrelated.md', context['documentation_index'])
+            self.assertNotIn('docs/unrelated.md', context['documentation'])
+            self.assertEqual(context['implementation_prs'][0]['pr']['html_url'], pr_url)
+            self.assertEqual(context['implementation_prs'][0]['research_findings'], [
+                {'finding': 'Resume uses a checkpoint', 'locator': 'resume.go', 'quote': 'resume from checkpoint'}])
+            return copy.deepcopy(proposal)
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            docs = root / 'docs/docs'
+            docs.mkdir(parents=True)
+            (docs / 'resume.md').write_text('# Resume checkpoint\n\nOld.')
+            (docs / 'unrelated.md').write_text('# Unrelated\n' + 'z' * 90_000)
+            with patch.object(w, 'command'), patch.object(w, 'build_image'), patch.object(w, 'build_docs') as build, \
+                    patch.object(w, 'validate_changed_markdown'), patch.object(w, 'model_response', side_effect=model):
+                reviewed, changes = w.draft_and_build({'sha': 'base'}, evidence, root)
+        self.assertGreater(len(batch_calls), 1)
+        self.assertEqual(len(draft_calls), 2)
+        self.assertEqual(build.call_count, 2)
+        self.assertIn(w.BUDGET_REVIEW_QUESTION, reviewed['clarifications'])
+        self.assertEqual(changes, {'docs/resume.md': '# Resume checkpoint\n\nResume from a checkpoint.'})
+        self.assertIn('patch', evidence['implementation_prs'][0]['files'][0])
 
     def test_invalid_proposal_correction_uses_trimmed_evidence_and_sources(self):
         url = 'https://docs.python.org/3/library/pathlib.html'

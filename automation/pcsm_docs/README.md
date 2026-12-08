@@ -27,6 +27,7 @@ It blocks new errors and reports new warnings and suggestions in the run summary
 Baseline alerts match only unchanged lines and column spans, accounting for shifted line numbers.
 The worker builds baseline and updated documentation in containers without service credentials or network access.
 A successful run creates a draft PR with a claim-to-source map and a verified Jira backlink.
+When verified implementation findings exceed the first draft's input budget, the worker can publish one continuation draft for distinct changes. The continuation targets the first draft's branch and has its own claim-to-source map and verified Jira backlink. Each draft goes through review, Vale, and a strict build. Evidence that remains uncertain stays in the first draft's review questions.
 When evidence needs SME clarification, unsupported claims are withheld and the draft PR is still
 created. With an implementation PR, the worker drafts from its description, diff, tests, Jira
 acceptance criteria, and target-branch docs. It follows explicit upstream references when their
@@ -86,7 +87,7 @@ Do not place credentials in tickets, source files, or dispatch payloads.
 | `PCSM_OPENAI_API_KEY` | API project with permission to process the selected ticket and code evidence. |
 
 Pull requests write permission covers outcome comments through the GitHub issue-comments API.
-Model usage has a limit of four requests per draft attempt: an initial draft, a pass-two review, and at most one correction for each invalid proposal. Each request is limited to 12,000 output tokens.
+Each draft uses an initial proposal, a pass-two review, and up to one correction per invalid proposal. These requests are limited to 12,000 output tokens each. Oversized implementation evidence is read in separate research batches before drafting.
 The workflow timeout is 45 minutes.
 Configure an API project budget separately.
 The workflow uses the official OpenAI Python SDK with timeouts and SDK retries disabled; model names are selected by Responses API capability, not by name substring.
@@ -166,7 +167,7 @@ The workflow never merges documentation PRs or changes Jira status.
 ## Replay and recovery
 
 Event checkpoints use the `automation/pcsm-event-state` branch and a hash of event ID and mode.
-Checkpoints contain outcome stages, run IDs, and public PR or comment URLs.
+Checkpoints contain outcome stages, run IDs, public PR or comment URLs, and Git object IDs for prepared stacks.
 Private ticket descriptions and model evidence stay in the runner's temporary directory.
 Protect the state branch from deletion and restrict edits to automation owners.
 
@@ -180,13 +181,13 @@ A missing lock or a lock held by another event is a harmless no-op for completed
 A missing owner marker leaves the lock untouched for manual reconciliation.
 A retryable event releases its recorded lock before acquiring another; it preserves the old marker if recovery fails.
 Deterministic checkpoint writes reconcile shared-branch conflicts with bounded retries.
-They do not retry PR or comment creation.
+For a prepared stack, replay checks the event-specific heads and PR markers before publishing any missing draft. It verifies both Jira links and reuses links already present.
 
 The existing-PR check searches only `percona/pcsm-docs`. Implementation PRs in `percona/percona-clustersync-mongodb` are collected as evidence and are not candidates for reuse.
 
 The existing-PR check requires the ticket key at the start of the PR title, after any legacy `[TEST]`, `[Automation]`, or `[Doc]` prefix. A ticket mentioned only in the PR description does not establish a match. Only PRs targeting the exact Fix version branch count, and a candidate must have a documentation title marker such as `[Automation] [Doc]`, `[Doc]`, `[Docs]`, or `[Documentation]` (including the legacy `[TEST]` prefix), or the automation marker in its body. A generic occurrence of `docs` in an otherwise unrelated title is not enough. The `pcsm-docs-ignore-existing` label marks a false-positive candidate. The `wontfix` label marks a documentation PR that should not block a replacement draft. The worker skips either label and continues matching; if no other matching PR remains, it creates a draft. Remove either label to make that PR eligible for reuse again. Merged PRs are history only and do not block a new PR. Any unmerged eligible match is reused with an explanatory comment, including closed, unmerged PRs.
 
-An interrupted attempt with publication or other external writes in progress keeps its lock.
+An interrupted attempt with publication or other external writes in progress keeps its lock. An interrupted prepared stack can recover the lock and resume publication when the same eligible event is replayed through the workflow.
 If completion was checkpointed before lock cleanup, replay verifies and removes only the matching owned lock.
 Completion is reported only after the checkpoint save succeeds or an uncertain save is verified by read-back.
 If completion cannot be verified, the lock stays and the run reports manual reconciliation, not automatic replay.
