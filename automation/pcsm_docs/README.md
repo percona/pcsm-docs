@@ -9,11 +9,13 @@ Jira Automation dispatches a workflow when a ticket enters an eligible status.
 The validation job checks board membership, Needs Doc, Fix version, and the last status transition.
 The worker uses the exact Fix version name as the documentation branch.
 
-The worker discovers implementation PRs from Jira descriptions, comments, remote links, and Jira's Development panel. It reads every Development-panel PR URL and linked commit from Jira's internal `dev-status` detail endpoint, then verifies each PR through GitHub and includes its commits, diff, reviews, and discussion as draft evidence. This Jira endpoint is undocumented and unsupported. If it is unavailable or returns incomplete data, the worker falls back to ticket-key search in the configured implementation repository and marks the lookup incomplete. It compares the resolved PR and commit counts with Jira's summary. If a lookup is incomplete or either count differs, the worker still creates an otherwise valid draft and adds the evidence gap to the PR description and outcome comment for human review.
+The worker collects implementation PRs and commits linked in Jira descriptions, comments, remote links, and the **Pull requests** and **Commits** tabs. It reads public source repositories in the connected `percona` and `Percona-Lab` organizations. Linked build and packaging PRs count as evidence alongside PCSM code PRs. The worker excludes PRs and commits from `percona/pcsm-docs` because those changes document product behavior rather than implement it. Each resolved implementation PR records its discovery source and includes its description, commits, full diff, changed test-file names, human reviews, and discussion. Jira-linked commits contribute only complete public patches. Human Jira comments include author and timestamp; bot-authored PR comments and reviews are excluded. The worker withholds source identifiers and content when repository visibility is private or unverified. It reports missing or incomplete source evidence without exposing hidden identifiers.
+
+When Jira Development links are unavailable or incomplete, the worker searches the configured implementation repository by ticket key and marks the lookup incomplete. It compares reported PR and commit counts with the resolved sources. Documentation-repository PRs and commits appear in excluded-source counts. A doc-only commit does not satisfy the implementation-source requirement. A complete public commit can support research, but a commit alone does not establish release applicability. Incomplete lookups and missing patches appear as evidence gaps in the draft PR. The worker supplies changed test patches when present, but it does not collect CI check-run results. Generated docs must not claim tests passed without an explicit source.
 Every generated documentation PR title starts with `[Automation] [Doc]`.
 If there is no implementation PR, the worker processes the ticket only when its summary starts with `[Doc]` (case-insensitive).
 That marker opts into an editorial-only path, which preserves technical meaning and blocks requests that require unsupported behavior claims.
-The model receives the ticket summary, description, and comment bodies with their IDs, alongside implementation PR evidence and target-branch documentation.
+The model receives the ticket summary, full description, relevant Jira comments with their IDs, authors, and timestamps, every resolved implementation PR, and target-branch documentation. It considers comments that clarify scope or behavior and ignores unrelated status chatter. Explicit upstream links in Jira and human PR discussion are fetched only from approved official documentation hosts and paths. The worker uses no credentials for upstream requests, follows no redirects, and enforces per-page, total-size, and batch-time limits. PCSM manual links use the selected release checkout. Unsupported or unavailable links appear as unavailable references for human clarification when relevant. PR file patches do not contribute upstream links.
 If an implementation PR changes during drafting, the worker refreshes the evidence and regenerates the draft up to two times. For stably merged PRs, a changed target-branch SHA alone does not count as an implementation update. If the source keeps changing, the worker creates a best-effort draft from the latest complete evidence and adds a clear human-review question instead of blocking PR creation.
 For implementation PRs, bot-authored comments and reviews are excluded because they can be stale or speculative; human-authored discussion and reviews remain available.
 This lets it compare user-facing intent and acceptance criteria with the implementation and cite the ticket.
@@ -29,6 +31,11 @@ When evidence needs SME clarification, unsupported claims are withheld and the d
 created. With an implementation PR, the worker drafts from its description, diff, tests, Jira
 acceptance criteria, and target-branch docs. It follows explicit upstream references when their
 contents are supplied; otherwise, it puts the link and a question in the PR for human review.
+The model follows the [Percona Style Guide](https://github.com/percona/doc-style-guide/tree/main/docs)
+and the target release branch's `CONTRIBUTING.md`, `.vale.ini`, and `.github/styles`; these local
+rules are supplied directly and are checked by Vale before PR creation. The separate
+`revision-style.txt` applies the user's Minimal Styling Rule only in Pass 2, and only to edited or
+added documentation text. Pass 1 and unchanged text do not receive those strict rules.
 The PR description and outcome comment list focused questions under “Needs SME input before
 publication.” Evidence gaps do not bypass exact-edit, source, Vale, or strict-build validation.
 Bot summaries such as Qodo are not treated as technical evidence; humans resolve open questions.
@@ -75,7 +82,7 @@ Do not place credentials in tickets, source files, or dispatch payloads.
 | --- | --- |
 | `PCSM_JIRA_EMAIL`, `PCSM_JIRA_API_TOKEN` | Jira service identity with board, filter, ticket, history, and comment access; permission to add a remote link. |
 | `PCSM_DOCS_APP_PRIVATE_KEY` | GitHub App installation token generation. Grant Contents and Pull requests write permissions on this repository. |
-| `PCSM_SOURCE_TOKEN` | Optional read-only credential for the implementation repository. |
+| `PCSM_SOURCE_TOKEN` | Optional read-only token for public implementation and build repositories. It authenticates source reads and reduces anonymous API rate-limit failures. The worker checks repository visibility without this token and withholds private or unverified sources. |
 | `PCSM_OPENAI_API_KEY` | API project with permission to process the selected ticket and code evidence. |
 
 Pull requests write permission covers outcome comments through the GitHub issue-comments API.

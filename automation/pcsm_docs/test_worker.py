@@ -669,6 +669,14 @@ class Notifications(unittest.TestCase):
             followups.assert_not_called()
 
 class EvidenceAndMatching(unittest.TestCase):
+    def setUp(self):
+        w.PUBLIC_SOURCE_REPOSITORIES.clear()
+        w.OMITTED_GITHUB_IDENTIFIERS.clear()
+
+    def verify_public(self, repo):
+        w.PUBLIC_SOURCE_REPOSITORIES[repo.lower()] = True
+        return True
+
     def test_related_ticket_in_body_does_not_match(self):
         pr = {'title': 'PCSM-111: docs', 'body': 'Related: PCSM-436', 'base': {'ref': '1.2.0'}, 'state': 'open'}
         info = {'issue': {'key': 'PCSM-436'}, 'base': '1.2.0'}
@@ -729,6 +737,7 @@ class EvidenceAndMatching(unittest.TestCase):
         if changed:
             refreshed['head']['sha'] = 'other-head'
         with patch.object(w, 'paged_jira', return_value=[]), patch.object(w, 'jira', return_value=[]), \
+                patch.object(w, 'public_github_repository', side_effect=self.verify_public), \
                 patch.object(w, 'gh', side_effect=[pr, refreshed]), \
                 patch.object(w, 'gh_pages', side_effect=[[file], [], [], [], []]):
             return w.collect_sources(info)
@@ -759,6 +768,7 @@ class EvidenceAndMatching(unittest.TestCase):
         with (
             patch.object(w, 'paged_jira', return_value=[]),
             patch.object(w, 'jira', return_value=[]),
+            patch.object(w, 'public_github_repository', side_effect=self.verify_public),
             patch.object(w, 'gh', side_effect=[pr, copy.deepcopy(pr)]),
             patch.object(w, 'gh_pages', side_effect=[[file], [], [bot, human], [bot], [human, bot]]),
         ):
@@ -805,6 +815,8 @@ class EvidenceAndMatching(unittest.TestCase):
             expected = sorted([source, w.SITE + '/browse/PCSM-436'])
             self.assertEqual(model.call_args_list[0].args[0]['allowed_claim_sources'], expected)
             self.assertEqual(model.call_args_list[1].args[0]['sources']['allowed_claim_sources'], expected)
+            self.assertFalse(model.call_args_list[0].kwargs['minimal_style_pass'])
+            self.assertTrue(model.call_args_list[1].kwargs['minimal_style_pass'])
 
 
 if __name__ == '__main__':
