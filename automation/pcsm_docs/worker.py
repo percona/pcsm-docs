@@ -7,6 +7,7 @@ container without worker credentials or network access.
 import base64
 import copy
 from collections import Counter
+from contextvars import ContextVar
 from difflib import SequenceMatcher
 import hashlib
 from html import escape
@@ -75,6 +76,7 @@ TARGETS = {'10045': 'In QA', '10043': 'In Doc'}
 BOARD_ID = 141
 PUBLIC_SOURCE_REPOSITORIES = {}
 OMITTED_GITHUB_IDENTIFIERS = set()
+IMPLEMENTATION_DOC_DEADLINE = ContextVar('implementation_doc_deadline', default=None)
 
 
 class Blocked(Exception):
@@ -181,13 +183,14 @@ def gh(path, method='GET', body=None, source=False, source_repo=None):
     return api(f'https://api.github.com/repos/{repo}/{path}', token, method, body)
 
 
-def public_github_repository(repo, deadline=None):
+def public_github_repository(repo):
     """Verify public visibility through GitHub without using the source token."""
     repo = normalize_github_repo(repo)
     if not repo:
         return False
     if repo not in PUBLIC_SOURCE_REPOSITORIES:
         try:
+            deadline = IMPLEMENTATION_DOC_DEADLINE.get()
             timeout = 20 if deadline is None else min(20, deadline - time.monotonic())
             if timeout <= 0:
                 return False
@@ -1766,11 +1769,20 @@ def linked_markdown_paths(markdown, parent_path, topic):
 
 
 def collect_implementation_docs(evidence):
+    """Fetch implementation docs with one deadline across visibility and content requests."""
+    deadline = time.monotonic() + MAX_IMPLEMENTATION_DOC_SECONDS
+    token = IMPLEMENTATION_DOC_DEADLINE.set(deadline)
+    try:
+        return _collect_implementation_docs(evidence, deadline)
+    finally:
+        IMPLEMENTATION_DOC_DEADLINE.reset(token)
+
+
+def _collect_implementation_docs(evidence, deadline):
     """Fetch bounded, linked implementation docs at each PR's evidence revision."""
     docs = []
     visited = set()
     unavailable = False
-    deadline = time.monotonic() + MAX_IMPLEMENTATION_DOC_SECONDS
     for source in evidence['implementation_prs']:
         repo = normalize_source_repo(source.get('repo'))
         pr = source['pr']
@@ -1779,7 +1791,7 @@ def collect_implementation_docs(evidence):
         revision = pr.get('merge_commit_sha') if pr.get('merged') else (pr.get('head') or {}).get('sha')
         if time.monotonic() >= deadline:
             return docs, True
-        if not re.fullmatch(r'[0-9a-f]{40}', revision or '') or not public_github_repository(repo, deadline):
+        if not re.fullmatch(r'[0-9a-f]{40}', revision or '') or not public_github_repository(repo):
             unavailable = True
             continue
         body = pr.get('body') or ''
@@ -2248,6 +2260,7 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
                 previous = {(gap['path'], gap['source'], gap['quote']) for gap in gaps}
                 unresolved = {(gap['path'], gap['source'], gap['quote']) for gap in remaining}
                 corrected_result = apply_edits(files, corrected, sources)
+
                 def preserves_edit(edit):
                     content = corrected_result.get(edit['path'], files[edit['path']])
                     return edit['new'] in content if edit['new'] else edit['old'] not in content
@@ -2259,11 +2272,18 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
                                    for item in reviewed['claims']}
                 gap_sources = {gap['source'] for gap in gaps}
                 verified_locators = implementation_doc_claim_locators(verified_refs)
-                claims_are_supported = all(
-                    (item['claim'], item['source'], item['locator']) in original_claims
-                    or (item['source'] in gap_sources
-                        and (item['source'], item['locator']) in verified_locators)
-                    for item in corrected['claims'])
+                reference_urls_without_paths = {item.get('url') for item in verified_refs
+                                                if item.get('url') and not item.get('path')}
+
+                def claim_is_supported(item):
+                    if (item['claim'], item['source'], item['locator']) in original_claims:
+                        return True
+                    source, locator = item['source'], item['locator']
+                    return source in gap_sources and (
+                        (source, locator) in verified_locators
+                        or (source in reference_urls_without_paths and bool(locator.strip())))
+
+                claims_are_supported = all(claim_is_supported(item) for item in corrected['claims'])
                 if unresolved < previous and preserves_existing_edits and claims_are_supported:
                     reviewed = corrected
                 else:
