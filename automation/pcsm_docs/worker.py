@@ -2056,6 +2056,21 @@ def merge_worker_clarifications(proposal, required=()):
     return proposal
 
 
+def merge_development_clarifications(proposal, evidence):
+    gaps = evidence.get('development_pr_gap') or []
+    if not gaps:
+        return
+    if not isinstance(gaps, list):
+        gaps = [gaps]
+    release_questions = source_release_questions(evidence)
+    current = proposal.get('clarifications', [])
+    reserved = sum(notice in current for notice in (COVERAGE_REVIEW_QUESTION, BUDGET_REVIEW_QUESTION))
+    available = MAX_CLARIFICATION_QUESTIONS - len(release_questions) - reserved
+    if len(gaps) > available:
+        gaps = gaps[:available - 1] + [' '.join(gaps[available - 1:])]
+    merge_worker_clarifications(proposal, release_questions + gaps)
+
+
 def clean_env():
     return {k: os.environ[k] for k in ('PATH', 'LANG', 'TMPDIR', 'SYSTEMROOT', 'HOME', 'XDG_CACHE_HOME') if k in os.environ}
 
@@ -2820,11 +2835,7 @@ def process(event):
                 with tempfile.TemporaryDirectory(prefix='pcsm-docs-') as directory:
                     phase = 'draft and documentation build'
                     proposal, changes = draft_and_build(info, evidence, Path(directory))
-                    development_gap = evidence.get('development_pr_gap')
-                    if development_gap:
-                        if not isinstance(development_gap, list):
-                            development_gap = [development_gap]
-                        merge_worker_clarifications(proposal, development_gap)
+                    merge_development_clarifications(proposal, evidence)
                 if source_changed:
                     add_source_change_question(proposal)
                     proposal.pop('_continuation', None)
