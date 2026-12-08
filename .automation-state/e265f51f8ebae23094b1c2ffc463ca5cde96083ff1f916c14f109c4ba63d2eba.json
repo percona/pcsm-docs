@@ -1,1 +1,1 @@
-{"digest": "dc246207cafa0b22415a93f21a15a37cc689d80f29131d8fd9133b82e4288fcc", "lock": "automation/pcsm-lock-pcsm-232", "lock_sha": "192d649d8930e407c8374039cfe559303345214e", "stages": {}, "status": "locking"}
+{"digest": "dc246207cafa0b22415a93f21a15a37cc689d80f29131d8fd9133b82e4288fcc", "lock": "automation/pcsm-lock-pcsm-232", "lock_sha": "192d649d8930e407c8374039cfe559303345214e", "run_id": "48048777318", "stages": {}, "status": "running"}
