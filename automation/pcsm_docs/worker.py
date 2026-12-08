@@ -1975,7 +1975,7 @@ def prepare_proposal(proposal):
         if not questions:
             questions.append(question)
         result['clarifications'] = list(dict.fromkeys(questions))
-        merge_worker_clarifications(result, [question])
+        merge_worker_clarifications(result)
         result['blocker'] = ''
         return result
     return proposal
