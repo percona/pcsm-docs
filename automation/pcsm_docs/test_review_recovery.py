@@ -153,6 +153,44 @@ class Evidence(unittest.TestCase):
         self.assertEqual(enriched[0]['files'][0]['evidence_status'], 'missing_patch')
         self.assertEqual(len(gaps), 1)
 
+    def test_pr_covered_commits_keep_messages_and_uncovered_backport_keeps_patch(self):
+        repo = 'percona/percona-clustersync-mongodb'
+        covered_sha = 'abcdef7' + '0' * 33
+        backport_sha = 'abcdef7' + '1' * 33
+        pr_url = f'https://github.com/{repo}/pull/302'
+        prs = [{'repo': repo, 'pr': {'html_url': pr_url}, 'commits': [
+            {'sha': covered_sha, 'message': 'Explain checkpoint default'}]}]
+        commits = [{'repository': repo, 'sha': sha[:7], 'url': f'https://github.com/{repo}/commit/{sha}',
+                    'message': 'Jira commit message'} for sha in (covered_sha[:7], backport_sha)]
+        diff = '@@ -1 +1 @@\n-old\n+new'
+        files = [{'filename': 'src/release.go', 'status': 'modified',
+                  'additions': 1, 'deletions': 1, 'patch': diff}]
+        with patch.object(w, 'public_github_repository', side_effect=self.verify_public), \
+                patch.object(w, 'github_commit_file_pages', return_value=(
+                    {'sha': backport_sha, 'commit': {'message': 'Backport checkpoint fix'}}, files)) as fetch:
+            enriched, gaps, _ = w.development_commit_details(commits, prs)
+        fetch.assert_called_once_with(repo, backport_sha)
+        self.assertEqual(enriched[0]['represented_by_prs'], [pr_url])
+        self.assertEqual(enriched[0]['message'], 'Explain checkpoint default')
+        self.assertNotIn('files', enriched[0])
+        self.assertEqual(enriched[1]['message'], 'Backport checkpoint fix')
+        self.assertEqual(enriched[1]['files'][0]['patch'], diff)
+        self.assertEqual(gaps, [])
+
+    def test_administrative_commit_keeps_message_and_omits_patch(self):
+        repo = 'percona/percona-clustersync-mongodb'
+        sha = 'abcdef7' + '0' * 33
+        commit = {'repository': repo, 'sha': sha, 'url': f'https://github.com/{repo}/commit/{sha}',
+                  'message': 'Update code owners'}
+        file = {'filename': '.github/CODEOWNERS', 'status': 'modified', 'additions': 1, 'deletions': 1}
+        with patch.object(w, 'public_github_repository', side_effect=self.verify_public), \
+                patch.object(w, 'github_commit_file_pages', return_value=({'sha': sha}, [file])):
+            enriched, gaps, _ = w.development_commit_details([commit])
+        self.assertEqual(enriched[0]['message'], 'Update code owners')
+        self.assertTrue(enriched[0]['administrative_files_only'])
+        self.assertNotIn('files', enriched[0])
+        self.assertEqual(gaps, [])
+
     def test_commit_file_api_cap_without_next_page_is_incomplete(self):
         repo = 'percona/percona-clustersync-mongodb'
         sha = 'abcdef7000000000000000000000000000000000'
