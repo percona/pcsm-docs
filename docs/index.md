@@ -24,7 +24,7 @@ Use {{pcsm.full_name}} for these tasks:
 
 * **Data migration**:
 
-    Move data from MongoDB Atlas, MongoDB Enterprise Advanced, or MongoDB Community to Percona Server for MongoDB, including migrations from the cloud to on-premises infrastructure. See [supported MongoDB deployments](deployment.md).
+    Clone and synchronize data from MongoDB Atlas, MongoDB Enterprise Advanced, or MongoDB Community to Percona Server for MongoDB, including migrations from the cloud to on-premises infrastructure. See [supported MongoDB deployments](deployment.md).
 
 * **Major version upgrades**:
 
