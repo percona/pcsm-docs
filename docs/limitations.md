@@ -64,6 +64,10 @@ After the source cluster becomes unavailable, finalization cannot guarantee that
 
 For prerequisites and checks, see [Finalize after losing the source cluster](install/usage.md#finalize-after-losing-the-source-cluster).
 
+## Review collection renames during initial sync
+
+During clone catch-up, a source rename can leave a collection copy under its earlier name. A subsequent rename that reuses that name can overwrite a target copy. A source rename with `dropTarget` can leave the replaced collection on the target. Check target namespaces before cutover when source applications rename collections during the initial clone.
+
 ## Other
 
 The following limitations apply:

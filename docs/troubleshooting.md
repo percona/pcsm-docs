@@ -41,6 +41,8 @@ To recover PCSM, do the following:
     * Deletes the metadata collections 
     * Restores the `pcsm` service from the `failed` state
 
+    The reset retains application data from an interrupted clone. Clean the target before another run, or choose `dropDbs` or `dropColls` after you review their deletion scope.
+
 3. Restart `pcsm`
 
     ```{.bash data-prompt="$"}
@@ -52,6 +54,16 @@ To recover PCSM, do the following:
     ```{.bash data-prompt="$"}
     $ pcsm start
     ```
+
+## Recover from a namespace collision
+
+Check `pcsm status` for `state: "failed"` and a namespace collision error. Remove or move occupied target data before another start.
+
+For a collision during the initial clone, clean the target or select another collision resolution. Then start another run with `pcsm start`.
+
+For a collision during replication, remove the reported target database or collection. Then run `pcsm resume --from-failure`. Keep the source oplog history for the saved resume position.
+
+If the error reports `Unauthorized` for `dropDatabase`, grant the required target privilege. Resume from failure after a replication-time error. Start another run after a clone-time error.
 
 ## Recover PCSM during real-time replication
 

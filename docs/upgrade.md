@@ -25,9 +25,9 @@ PCSM 1.0.0 introduced a replication-state compatibility boundary. State created 
 
 A reset removes the stored PCSM replication state. The next synchronization run begins with a full initial clone.
 
-!!! warning "A new run overwrites selected target collections"
+!!! warning "Choose a collision resolution before a run"
 
-    Starting the new synchronization run drops and recreates the target collections selected for replication. Preserve any data you need before starting the run. Do not run the earlier and newer PCSM versions against the same target cluster at the same time.
+    Each run uses the selected collision resolution. The default `failDbs` resolution stops when an in-scope target database already exists. `failColls` stops when a required collection or view already exists. `dropDbs` deletes the whole target database. `dropColls` deletes selected collections. Preserve target data before you choose a resolution that deletes data. Do not run different PCSM versions against the same target cluster at the same time.
 
 To upgrade:
 {.power-number}

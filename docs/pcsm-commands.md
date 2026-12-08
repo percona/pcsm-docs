@@ -69,6 +69,7 @@ Available flags:
 | `--clone-segment-size` | Defines the size of each clone segment processed during the initial clone phase.|
 | `--clone-skip-presplit` | Skips pre-splitting collections on the sharded target. {{pcsm.short}} still shards each collection with the source shard key but keeps the initial chunk layout that MongoDB creates. Default: `false`. Available starting with version 1.1.0. See [Skip pre-splitting](sharding.md#skip-pre-splitting). |
 | `--target-write-concern` | Sets the write concern for data written to the target. Use `majority` or a number from `1` to `2147483647`. `0` and custom named write concerns aren't allowed. Works only with `pcsm start`. Default: `majority`. Available starting with version 1.1.0. See [Configure target write concern](install/usage.md#configure-target-write-concern) for usage and rollback risks. |
+| `--ns-collision-resolution` | Controls target namespace handling for `pcsm start`. Values: `failDbs` (default), `failColls`, `dropDbs`, or `dropColls`. Values are case-sensitive. Available in PCSM 1.2.0. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). |
 | `--repl-num-workers` | Controls how many concurrent replication worker goroutines PCSM uses to apply DML (insert/update/replace/delete) events to the target cluster.|
 | `--repl-change-stream-batch-size`| Sets the maximum number of change stream events PCSM will request and read from MongoDB per batch while streaming changes from the source cluster.|
 | `--repl-event-queue-size`| Controls the size of the internal event queue used by the replication subsystem.|
@@ -78,7 +79,7 @@ Available flags:
 
 ### reset
 
-Resets the `PCSM` state and deletes the metadata collections from target deployment. After the command execution, you must restart the `PCSM` service and start the data replication from scratch. Read more about the flow in [Troubleshooting guide](troubleshooting.md) 
+Resets PCSM state and deletes metadata collections from the target deployment. The command preserves application data from earlier runs and interrupted clones. Restart PCSM and start data replication from scratch after the command completes. Review [collision resolution](install/usage.md#choose-a-collision-resolution) before another run. See the [Troubleshooting guide](troubleshooting.md) for details.
 
 ```{.bash data-prompt="$"$}
 $ pcsm reset --target

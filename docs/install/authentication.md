@@ -33,6 +33,21 @@ You need to create users in both source and target clusters. You will use these 
       });
     ```
 
+The target roles in the example grant `listDatabases` and `listCollections`. A custom target role needs both actions. The default `failDbs` resolution and `dropDbs` also require `dropDatabase` on application databases. None of the listed roles grants that action.
+
+Create a custom role for the target user:
+
+```javascript
+db.getSiblingDB('admin').createRole({
+  role: 'pcsmDropDatabase',
+  privileges: [{ resource: { db: '', collection: '' }, actions: ['dropDatabase'] }],
+  roles: [],
+});
+db.getSiblingDB('admin').grantRolesToUser('target', ['pcsmDropDatabase']);
+```
+
+`failDbs` needs `dropDatabase` when PCSM applies a source database drop. `dropDbs` needs the action when PCSM removes an occupied target database. `failColls` and `dropColls` need no additional privilege.
+
 ## Set MongoDB connection string URI
 
 {{pcsm.full_name}} authenticates in source and target clusters using the MongoDB Connection string URI. It has the following format:

@@ -25,8 +25,8 @@ Every instance runs the full replication workflow on its own: clone, replication
 
 Map out which instance owns which namespaces and which target before you start. You need that mapping again for every command you run, and it is the only record of which instance owns which data.
 
-!!! warning "Starting replication overwrites target collections"
-    `pcsm start` drops and recreates the collections that match your filter on the target, discarding any data already in them. Collections outside the filter stay as they are. Review each filter first, since a mistyped pattern affects only the target and leaves no trace on the source.
+!!! warning "Review target data before you start"
+    The default `failDbs` resolution stops when an in-scope target database already exists. `dropDbs` deletes the whole database. Target data outside namespace filters also disappears. `dropColls` deletes selected collections. Review each filter and [collision resolution](install/usage.md#choose-a-collision-resolution) before you start.
 
 The examples below use target clusters with no pre-existing application namespaces. They replicate `db_0` to the first target and `db_1` to the second. Select the tab that matches your deployment.
 
@@ -98,7 +98,7 @@ The examples below use target clusters with no pre-existing application namespac
         The command returns while the PCSM server continues creating the remaining indexes on the target. Use `pcsm status` to monitor the server and confirm when finalization is complete.
 
         !!! warning "Finalization cannot be undone"
-            You cannot resume an instance after you finalize it. Running `start` again begins a fresh initial sync and overwrites the target collections a second time. For a migration cutover, stop application writes to the namespaces the instance owns, wait for `lagTimeSeconds` to reach `0`, and finalize only then. Instances you are not cutting over yet keep replicating and are unaffected.
+            You cannot resume an instance after finalization. Another `start` begins an initial sync. The default `failDbs` resolution stops if the target database already exists. Clean the target or select another collision resolution before another start. Stop application writes to the instance's namespaces before cutover. Wait until `lagTimeSeconds` reaches `0`. Then finalize the instance. Other instances continue replication. Their runs remain unaffected.
 
     7. For each instance, run `pcsm status` until its server reports `state` as `finalized` and `finalization.completed` as `true`. 
     
@@ -269,7 +269,7 @@ The examples below use target clusters with no pre-existing application namespac
 
 
         !!! warning "Finalization cannot be undone"
-            You cannot resume an instance after you finalize it. Running `start` again begins a fresh initial sync and overwrites the target collections a second time. For a migration cutover, stop application writes to the namespaces the instance owns, wait for `lagTimeSeconds` to reach `0`, and finalize only then.
+            You cannot resume an instance after finalization. Another `start` begins an initial sync. The default `failDbs` resolution stops if the target database already exists. Clean the target or select another collision resolution before another start. Stop application writes to the instance's namespaces before cutover. Wait until `lagTimeSeconds` reaches `0`. Then finalize the instance.
 
     7. For each instance, run `pcsm status` until the server reports both `state: finalized` and `finalization.completed: true`. 
     

@@ -12,6 +12,10 @@ For a sharded source, {{pcsm.short}} connects to `mongos` instead of connecting 
 
 The primary shard assignment can also differ between the source and target clusters.
 
+## Understand target database drops
+
+With `failDbs` or `dropDbs`, PCSM applies source `dropDatabase` events as full target database drops after the initial clone. A full drop removes all target collections and ignores namespace filters. On a sharded target, the drop also removes the primary shard assignment. The drop removes `system.views`, `system.profile`, and zone ranges. See [source database drops](install/usage.md#understand-source-database-drops).
+
 ## Prerequisites
 
 * If the target is a sharded MongoDB deployment, {{pcsm.full_name}} version 0.7.0 or later.
