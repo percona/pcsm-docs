@@ -34,6 +34,18 @@ Check the target release's CLI reference, API reference, and usage guide for aff
 Cover relevant interfaces, defaults, validation, failure modes, diagnostics, and recovery. Use focused
 cross-references when details belong on another page. Prefer exact canonical wording for names and
 limits, and cite its pinned URL when it supports a claim. If sources disagree, report the conflict.
+When CLI and API examples describe the same operation, keep their source filters and selected data scope equivalent.
+Do not omit the API `includeNamespaces` field when the matching CLI example uses `--include-namespaces`.
+For namespace mapping, distinguish source filters from mapped target names. Explain mapped-target writes,
+overwrite effects, collision policies, and any data removal outside the selected source filter only when
+implementation evidence verifies those effects. Namespace mapping translates names; it does not perform a
+MongoDB database or collection rename. Apply MongoDB rename restrictions only to replayed `renameCollection`
+events when implementation code or tests confirm that behavior. Cover relevant API types and validation,
+release compatibility, status fields, finalization, logs, failure handling, and recovery across the affected pages.
+Follow relevant Markdown linked from the implementation documentation when available. If a required source
+section is missing, truncated, or does not apply to the target release, withhold claims from that source and
+ask a focused question in the PR. Never repair a gap from an open PR or a main-branch-only reference when the
+source does not establish behavior for the selected release.
 Cite the ticket URL with a description section or comment ID when it supports a claim.
 Do not copy private ticket details into public documentation or the PR description.
 Do not infer shipped status from a Fix version. Do not invent commands, defaults, limits or examples.
