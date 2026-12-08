@@ -171,6 +171,8 @@ The command shows the data distribution across the target shards.
 
 The commands and API endpoints for sharded cluster replication are the same as for replica set replication. The workflow follows the same stages as replica set replication. See [How {{pcsm.full_name}} works](intro.md#replication-workflows) for the complete workflow overview and [Use {{pcsm.full_name}}](install/usage.md) for detailed command instructions.
 
+Namespace mapping can rename a database during replication. MongoDB requires the source and target databases to share a primary shard for cross-database collection renames on a sharded cluster. MongoDB does not allow a sharded collection to move to another database. See [MongoDB renameCollection](https://www.mongodb.com/docs/v8.0/reference/command/renamecollection/).
+
 ## Next steps
 
 * [Install {{pcsm.full_name}}](installation.md)

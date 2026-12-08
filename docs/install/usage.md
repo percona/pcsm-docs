@@ -136,6 +136,38 @@ When both include and exclude filters are used, the exclude filter takes precede
     }'
     ```
 
+### Map source databases
+
+Map a source database to a target database with a different name. The mapping applies to the whole database. PCSM keeps collection names unchanged. Include and exclude filters use source database names.
+
+This command maps source database `dbA` to target database `dbB`:
+
+```{.bash data-prompt="$"}
+$ pcsm start \
+    --include-namespaces="dbA.*" \
+    --namespace-mapping="dbA=dbB"
+```
+
+Use repeated `--namespace-mapping` flags or comma-separated pairs for multiple databases. Use the API when a database name contains a comma or equals sign.
+
+For the API, send a JSON object in `namespaceMapping`:
+
+```{.bash data-prompt="$"}
+$ curl -X POST http://localhost:2242/start \
+    -H "Content-Type: application/json" \
+    --data '{"namespaceMapping":{"dbA":"dbB"}}'
+```
+
+PCSM keeps the mapping fixed for the run. PCSM saves the mapping in its checkpoint. PCSM restores the mapping after a restart or HA takeover on the same PCSM version. Start another run to change the mapping.
+
+Check `/status.namespaceMapping` to confirm the active mapping. An unmapped source database keeps its name on the target.
+
+Each source and target database name must contain one to 63 bytes. Target database names cannot use `admin`, `config`, `local`, or `percona_clustersync_mongodb`. Target names must be unique without regard to case. The filters must select each mapped source database.
+
+During clone or replication, a mapped target database can conflict with a selected source database that has no mapping. PCSM can return `ok: true` from `/start` before the run detects this conflict. Check `/status.error` if the run fails.
+
+MongoDB limits target namespaces to 255 bytes. Sharded collections on a sharded target have a 235-byte limit. PCSM reports an error in `/status` when a target namespace exceeds its limit.
+
 ## Pause the replication
 
 You can pause the replication at any moment. {{pcsm.short}} stops the replication, saves the timestamp, and enters the `paused` state. {{pcsm.short}} uses the saved timestamp after you [resume the replication](#resume-the-replication).
@@ -287,10 +319,11 @@ For general `/status` endpoint details, see the [{{pcsm.short}} HTTP API](../api
         "completedAt": "2026-05-07T10:30:42Z",
         "unsuccessfulIndexes": [
           {
-            "namespace": "mydb.users",
+            "namespace": "source.users",
+            "targetNamespace": "target.users",
             "indexName": "email_unique_idx",
             "type": "failed",
-            "reason": "recreate index mydb.users.email_unique_idx: duplicate key error",
+            "reason": "recreate index target.users.email_unique_idx: duplicate key error",
             "keys": {"email": 1}
           }
         ]
@@ -306,7 +339,8 @@ The `unsuccessfulIndexes` array lists indexes that could not be finalized succes
 
 | **Field** | **Type** | **Description** |
 |---|---|---|
-| `namespace` | string | The MongoDB namespace containing the index, in `database.collection` format. |
+| `namespace` | string | The source namespace, in `database.collection` format. |
+| `targetNamespace` | string | The target namespace. PCSM includes this field when the target name differs from the source name. |
 | `indexName` | string | The index name as registered in the data store. |
 | `type` | string | Machine-readable problem category. |
 | `keys` | object | Key specification: field names mapped to their sort order or index type. |

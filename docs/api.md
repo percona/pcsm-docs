@@ -26,6 +26,7 @@ Starts the replication process.
 |-----------|------|----------|-------------|
 | `includeNamespaces` | string[] | No | List of namespaces to include in replication (for example, ["db.*", "db.collection"]) |
 | `excludeNamespaces` | string[] | No | List of namespaces to exclude from replication |
+| `namespaceMapping` | object | No | Maps source database names to target database names. Collection names stay unchanged. Filters use source names. See [Map source databases](install/usage.md#map-source-databases). |
 | `cloneSkipPresplit` | boolean | No | Set to `true` to skip pre-splitting collections on the sharded target. {{pcsm.short}} still shards each collection with the source shard key. If you omit this field, {{pcsm.short}} uses the value from its startup configuration, which defaults to `false`. Available starting with version 1.1.0. See [Skip pre-splitting](sharding.md#skip-pre-splitting). |
 | `targetWriteConcern` | string | No | The write concern for data writes on the target during the initial clone and replication. Set it to `"majority"` or a positive integer from `"1"` to `"2147483647"`, passed as a string. {{pcsm.short}} rejects `"0"` and custom named write concerns. If you omit this field, {{pcsm.short}} uses `"majority"`. The `/resume` endpoint ignores this field. Available starting with version 1.1.0. See [Configure target write concern](install/usage.md#configure-target-write-concern) for usage and rollback risks. |
 | `replNumWorkers` | int | No | Controls how many concurrent replication worker goroutines PCSM uses to apply DML (insert/update/replace/delete) events to the target cluster.|
@@ -170,6 +171,7 @@ The following are response fields:
 |-------|------|-------------|
 | `ok` | boolean | Operation success status |
 | `state` | string | Current replication state |
+| `namespaceMapping` | object | Source database names mapped to target database names for this run |
 | `info` | string | Additional information about the current state|
 | `error`| string | (optional): The error message if the operation failed.
 | `lagTimeSeconds` | number | Current lag time in logical seconds between source and target clusters. |
@@ -187,6 +189,7 @@ The following are response fields:
 | `finalization.completedAt` | string | RFC3339 timestamp when finalization completed (omitted while finalization in progress) |
 | `finalization.unsuccessfulIndexes` | array | List of indexes that were not finalized successfully (omitted when empty) |
 | `finalization.unsuccessfulIndexes[].namespace` | string | MongoDB namespace in `database.collection` format |
+| `finalization.unsuccessfulIndexes[].targetNamespace` | string | Target namespace when the target name differs from the source name |
 | `finalization.unsuccessfulIndexes[].indexName` | string | Index name |
 | `finalization.unsuccessfulIndexes[].keys` | object | Index key specification |
 | `finalization.unsuccessfulIndexes[].type` | string | Machine-readable failure category (`failed`, `incomplete`, `inconsistent`) |
@@ -220,10 +223,11 @@ Example:
     "completedAt": "2026-05-07T10:30:42Z",
     "unsuccessfulIndexes": [
       {
-        "namespace": "mydb.users",
+        "namespace": "source.users",
+        "targetNamespace": "target.users",
         "indexName": "email_unique_idx",
         "type": "failed",
-        "reason": "recreate index mydb.users.email_unique_idx: duplicate key error",
+        "reason": "recreate index target.users.email_unique_idx: duplicate key error",
         "keys": {
           "email": 1
         }
