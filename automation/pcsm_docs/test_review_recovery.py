@@ -123,11 +123,12 @@ class Evidence(unittest.TestCase):
                 patch.object(w, 'api', return_value=response) as request:
             references, unavailable = w.collect_implementation_docs(evidence)
         self.assertFalse(unavailable)
-        self.assertEqual(request.call_args_list[0].args[0],
-                         f'https://api.github.com/repos/{repo}/contents/pcsm/README.md?ref={sha}')
-        self.assertEqual(references[0]['url'], f'https://github.com/{repo}/blob/{sha}/pcsm/README.md')
-        self.assertIn('Read status after start.', references[0]['content'])
-        self.assertNotIn('## Unrelated', references[0]['content'])
+        self.assertIn(f'https://api.github.com/repos/{repo}/contents/pcsm/README.md?ref={sha}',
+                      [call.args[0] for call in request.call_args_list])
+        reference = next(item for item in references if item['path'] == 'pcsm/README.md')
+        self.assertEqual(reference['url'], f'https://github.com/{repo}/blob/{sha}/pcsm/README.md')
+        self.assertIn('Read status after start.', reference['content'])
+        self.assertNotIn('## Unrelated', reference['content'])
 
     def test_canonical_evidence_reaches_first_draft_and_audit_repairs_a_gap(self):
         jira_url = w.SITE + '/browse/PCSM-403'
