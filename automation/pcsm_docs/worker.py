@@ -2321,13 +2321,29 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
     """Repair source-backed gaps and flag release uncertainty for human review."""
     refs = evidence.get('implementation_docs', [])
     complete_refs = [item for item in refs if implementation_doc_reference_complete(item)]
-    source_findings = any(item.get('research_findings') for item in evidence.get('implementation_prs', []))
-    source_findings = source_findings or any(
-        item.get('research_findings') for item in evidence.get('development_commits', []))
     needs_review = evidence.get('implementation_docs_unavailable', False) or any(
         item.get('required_for_coverage', True)
         and not implementation_doc_reference_complete(item) for item in refs)
     audit_evidence = {**evidence, 'implementation_docs': complete_refs}
+    pending_prs = [item for item in evidence.get('implementation_prs', [])
+                   if 'research_findings' not in item and
+                   ('files' in item or (item.get('pr') or {}).get('body'))]
+    pending_commits = [item for item in evidence.get('development_commits', [])
+                       if 'research_findings' not in item and item.get('details_available')
+                       and ('files' in item or item.get('message'))]
+    if pending_prs or pending_commits:
+        research = {**evidence, 'implementation_prs': pending_prs, 'development_commits': pending_commits}
+        try:
+            needs_review = summarize_implementation(research) or needs_review
+            for key, pending in (('implementation_prs', pending_prs), ('development_commits', pending_commits)):
+                replacements = {id(original): summary for original, summary in zip(pending, research[key])}
+                audit_evidence[key] = [replacements.get(id(item), item) for item in evidence.get(key, [])]
+        except Exception as exc:
+            job_summary(f'Implementation research could not verify the source evidence ({type(exc).__name__}).')
+            needs_review = True
+    source_findings = any(item.get('research_findings') for item in audit_evidence.get('implementation_prs', []))
+    source_findings = source_findings or any(
+        item.get('research_findings') for item in audit_evidence.get('development_commits', []))
     if complete_refs or source_findings:
         try:
             gaps = coverage_gaps(files, audit_evidence, reviewed, sources, scope)
@@ -2362,13 +2378,13 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
                 verified_locators = implementation_doc_claim_locators(complete_refs)
                 reference_urls_without_paths = {item.get('url') for item in complete_refs
                                                 if item.get('url') and not item.get('path')}
-                for item in evidence.get('implementation_prs', []):
+                for item in audit_evidence.get('implementation_prs', []):
                     source = (item.get('pr') or {}).get('html_url')
                     if source:
                         verified_locators.update((source, finding.get('locator'))
                                                  for finding in item.get('research_findings', [])
                                                  if finding.get('locator'))
-                for item in evidence.get('development_commits', []):
+                for item in audit_evidence.get('development_commits', []):
                     source = item.get('url')
                     if source:
                         verified_locators.update((source, finding.get('locator'))
@@ -2398,7 +2414,8 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
         job_summary('Source documentation excerpts were incomplete; the PR will flag the missing evidence.')
     if needs_review:
         merge_worker_clarifications(reviewed, [COVERAGE_REVIEW_QUESTION])
-    merge_worker_clarifications(reviewed, source_release_questions(evidence, reviewed))
+    release_evidence = {**audit_evidence, 'implementation_docs': refs}
+    merge_worker_clarifications(reviewed, source_release_questions(release_evidence, reviewed))
     return reviewed
 
 

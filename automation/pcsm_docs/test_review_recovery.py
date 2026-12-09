@@ -181,6 +181,62 @@ class Evidence(unittest.TestCase):
         self.assertEqual(result['edits'], draft['edits'])
         self.assertEqual(result['clarifications'], [w.COVERAGE_REVIEW_QUESTION])
 
+    def test_small_sources_supply_findings_for_coverage_repairs(self):
+        source = 'https://github.com/percona/pcsm/pull/42'
+        commit_url = 'https://github.com/percona/pcsm/commit/abcdef7'
+        page = w.CORE_DOCUMENTATION[0]
+        finding = {'finding': 'Check status.', 'locator': 'status.go', 'quote': 'Check status.'}
+        for kind in ('pr', 'commit'):
+            for with_docs in (False, True):
+                with self.subTest(kind=kind, with_docs=with_docs):
+                    url = source if kind == 'pr' else commit_url
+                    evidence = {'jira': {'summary': 'Status'}, 'documentation': {page: 'Start.'},
+                                'implementation_prs': [], 'development_commits': [],
+                                'implementation_docs': ([{'url': 'https://example.com/doc',
+                                                          'content': 'Other behavior.'}] if with_docs else [])}
+                    if kind == 'pr':
+                        evidence['implementation_prs'].append(
+                            {'pr': {'html_url': url}, 'files': [{'filename': 'status.go', 'patch': 'Check status.'}]})
+                    else:
+                        evidence['development_commits'].append(
+                            {'url': url, 'sha': 'abcdef7', 'details_available': True,
+                             'files': [{'filename': 'status.go', 'patch': 'Check status.'}]})
+                    original = copy.deepcopy(evidence)
+                    draft = {'clarifications': [], 'edits': [{'path': page, 'old': 'Start.', 'new': 'Begin.'}],
+                             'claims': [{'claim': 'Start.', 'source': url, 'locator': 'status.go'}]}
+                    corrected = {'clarifications': [], 'edits': [{'path': page, 'old': 'Start.',
+                                                                   'new': 'Begin. Check status.'}],
+                                 'claims': [*draft['claims'],
+                                            {'claim': 'Check status.', 'source': url, 'locator': 'status.go'}]}
+                    audit_calls = []
+
+                    def model(payload, instruction, **kwargs):
+                        if kwargs.get('schema') is w.RESEARCH_SCHEMA:
+                            return {'findings': [finding]}
+                        self.assertIs(kwargs.get('schema'), w.COVERAGE_SCHEMA)
+                        items = payload['implementation_sources'] if kind == 'pr' else payload['standalone_commits']
+                        self.assertEqual(items[0]['source_findings'], [finding])
+                        audit_calls.append(payload)
+                        return {'gaps': [] if len(audit_calls) > 1 else [
+                            {'path': page, 'source': url, 'quote': finding['quote'], 'gap': 'Missing status.'}]}
+
+                    self.assertFalse(w.fit_draft_context(evidence, {url}))
+                    with patch.object(w, 'model_response', side_effect=model), \
+                            patch.object(w, 'validated_model_response', return_value=corrected):
+                        result = w.review_draft_coverage({page: 'Start.'}, evidence, draft, {url})
+                    self.assertEqual(result, corrected)
+                    self.assertEqual(len(audit_calls), 2)
+                    self.assertEqual(evidence, original)
+
+    def test_small_source_research_failure_requests_review(self):
+        evidence = {'jira': {'summary': 'Status'}, 'implementation_prs': [
+            {'pr': {'html_url': 'https://github.com/percona/pcsm/pull/42'},
+             'files': [{'filename': 'status.go', 'patch': 'Check status.'}]}]}
+        draft = {'clarifications': [], 'edits': [], 'claims': []}
+        with patch.object(w, 'model_response', side_effect=w.Blocked('Research unavailable')):
+            result = w.review_draft_coverage({}, evidence, draft, set())
+        self.assertEqual(result['clarifications'], [w.COVERAGE_REVIEW_QUESTION])
+
     def test_commit_file_pages_follow_next_link_and_verify_commit_sha(self):
         repo = 'percona/percona-clustersync-mongodb'
         sha = 'abcdef7000000000000000000000000000000000'
