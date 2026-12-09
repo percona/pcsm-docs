@@ -26,6 +26,7 @@ Starts the replication process.
 |-----------|------|----------|-------------|
 | `includeNamespaces` | string[] | No | List of namespaces to include in replication (for example, ["db.*", "db.collection"]) |
 | `excludeNamespaces` | string[] | No | List of namespaces to exclude from replication |
+| `namespaceMapping` | object | No | Maps source database names to target database names, as a JSON object with string values. For example, `{"dbA": "dbB"}`. Collection names stay the same. Available starting with version 1.2.0. See [Namespace mapping](namespace-mapping.md). |
 | `cloneSkipPresplit` | boolean | No | Set to `true` to skip pre-splitting collections on the sharded target. {{pcsm.short}} still shards each collection with the source shard key. If you omit this field, {{pcsm.short}} uses the value from its startup configuration, which defaults to `false`. Available starting with version 1.1.0. See [Skip pre-splitting](sharding.md#skip-pre-splitting). |
 | `targetWriteConcern` | string | No | The write concern for data writes on the target during the initial clone and replication. Set it to `"majority"` or a positive integer from `"1"` to `"2147483647"`, passed as a string. {{pcsm.short}} rejects `"0"` and custom named write concerns. If you omit this field, {{pcsm.short}} uses `"majority"`. The `/resume` endpoint ignores this field. Available starting with version 1.1.0. See [Configure target write concern](install/usage.md#configure-target-write-concern) for usage and rollback risks. |
 | `replNumWorkers` | int | No | Controls how many concurrent replication worker goroutines PCSM uses to apply DML (insert/update/replace/delete) events to the target cluster.|
@@ -175,6 +176,7 @@ The following are response fields:
 | `lagTimeSeconds` | number | Current lag time in logical seconds between source and target clusters. |
 | `eventsRead` | number | Total number of events read from the source |
 | `eventsApplied` | number | Total number of events applied to the target |
+| `namespaceMapping` | object | Source-to-target database mapping for the run. {{pcsm.short}} omits this field if the run has no mapping. |
 | `lastReplicatedOpTime.ts` | string | The timestamp of the last replicated operation time.  |
 | `lastReplicatedOpTime.isoDate` | date.Time | The human-readable representation of the last replicated operation time.  |
 | `initialSync.completed` | boolean | Initial sync completion status |
@@ -186,7 +188,8 @@ The following are response fields:
 | `finalization.startedAt` | string | RFC3339 timestamp when finalization started (omitted when status restored from a recovered checkpoint) |
 | `finalization.completedAt` | string | RFC3339 timestamp when finalization completed (omitted while finalization in progress) |
 | `finalization.unsuccessfulIndexes` | array | List of indexes that were not finalized successfully (omitted when empty) |
-| `finalization.unsuccessfulIndexes[].namespace` | string | MongoDB namespace in `database.collection` format |
+| `finalization.unsuccessfulIndexes[].namespace` | string | Source namespace in `database.collection` format. |
+| `finalization.unsuccessfulIndexes[].targetNamespace` | string | Target namespace in `database.collection` format. PCSM includes this field when it differs from `namespace`. |
 | `finalization.unsuccessfulIndexes[].indexName` | string | Index name |
 | `finalization.unsuccessfulIndexes[].keys` | object | Index key specification |
 | `finalization.unsuccessfulIndexes[].type` | string | Machine-readable failure category (`failed`, `incomplete`, `inconsistent`) |

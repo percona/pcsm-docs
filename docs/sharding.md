@@ -171,6 +171,8 @@ The command shows the data distribution across the target shards.
 
 The commands and API endpoints for sharded cluster replication are the same as for replica set replication. The workflow follows the same stages as replica set replication. See [How {{pcsm.full_name}} works](intro.md#replication-workflows) for the complete workflow overview and [Use {{pcsm.full_name}}](install/usage.md) for detailed command instructions.
 
+[Namespace mapping](namespace-mapping.md) works with sharded targets too. {{pcsm.short}} shards each collection under its mapped name. One restriction applies when a collection is renamed on the source into a different database. On a sharded target, {{pcsm.short}} can apply that rename only if the collection is unsharded and both target databases have the same primary shard.
+
 ## Next steps
 
 * [Install {{pcsm.full_name}}](installation.md)

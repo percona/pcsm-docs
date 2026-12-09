@@ -136,6 +136,8 @@ When both include and exclude filters are used, the exclude filter takes precede
     }'
     ```
 
+To replicate the selected collections into a database with a different name, [map the source database](../namespace-mapping.md) when you start the run. The filters keep using the source names.
+
 ## Pause the replication
 
 You can pause the replication at any moment. {{pcsm.short}} stops the replication, saves the timestamp, and enters the `paused` state. {{pcsm.short}} uses the saved timestamp after you [resume the replication](#resume-the-replication).
@@ -306,7 +308,8 @@ The `unsuccessfulIndexes` array lists indexes that could not be finalized succes
 
 | **Field** | **Type** | **Description** |
 |---|---|---|
-| `namespace` | string | The MongoDB namespace containing the index, in `database.collection` format. |
+| `namespace` | string | Source namespace containing the index, in `database.collection` format. |
+| `targetNamespace` | string | Target namespace containing the index. {{pcsm.short}} includes this field when it differs from `namespace`. |
 | `indexName` | string | The index name as registered in the data store. |
 | `type` | string | Machine-readable problem category. |
 | `keys` | object | Key specification: field names mapped to their sort order or index type. |
