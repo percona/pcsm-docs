@@ -109,7 +109,7 @@ When `--log-json` is enabled, the following fields may appear in the log entries
 | `level`        | string  | The severity of the log entry (e.g., info, debug).                         |
 | `s`	           | string	 | The scope or component where the log originated (e.g., http, clone, repl). |
 | `ns` | string | Source namespace related to the event. |
-| `targetNs` | string | Target namespace related to the event. PCSM logs this field when it differs from `ns`, for example with [namespace mapping](api.md#map-source-databases). |
+| `targetNs` | string | Target namespace related to the event. PCSM logs this field when it differs from `ns`, for example with [namespace mapping](namespace-mapping.md). |
 | `elapsed_secs` | float	 | The time taken for an operation to complete, in seconds.                   |
 | `time`	       | string  | The timestamp of the log event in RFC 3339 format, always in UTC (`YYYY-MM-DDTHH:MM:SS.mmmZ`).           |
 | `message`	     | string	 | The main log message.                                                      |

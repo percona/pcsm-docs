@@ -136,7 +136,7 @@ When both include and exclude filters are used, the exclude filter takes precede
     }'
     ```
 
-To replicate the selected collections into a database with a different name, [map the source database](../api.md#map-source-databases) when you start the run. The filters keep using the source names.
+To replicate the selected collections into a database with a different name, [map the source database](../namespace-mapping.md) when you start the run. The filters keep using the source names.
 
 ## Pause the replication
 
