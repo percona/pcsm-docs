@@ -312,7 +312,8 @@ class Evidence(unittest.TestCase):
         self.assertNotIn(private_url, serialized)
         self.assertNotIn('#73', serialized)
         self.assertIn(public_url, serialized)
-        self.assertIn('visibility could not be verified', result['development_pr_gap'])
+        self.assertEqual(result['development_pr_gap'], [
+            'The worker could not verify some linked PR sources. Please provide approved public evidence if they change behavior in this draft.'])
 
     def test_upstream_links_preserve_parentheses_and_prioritize_jira(self):
         jira_url = 'https://docs.percona.com/platform/guide(topic).html'
@@ -440,6 +441,7 @@ class Evidence(unittest.TestCase):
                     'claims': [{'claim': 'Resume uses a checkpoint', 'source': pr_url, 'locator': 'resume.go'}]}
         batch_calls = []
         draft_calls = []
+        audit_calls = []
 
         def model(payload, instruction, **kwargs):
             self.assertLessEqual(len(json.dumps(payload)), w.MAX_MODEL_INPUT_CHARS)
@@ -452,6 +454,9 @@ class Evidence(unittest.TestCase):
                                 {'finding': 'Unverified behavior', 'locator': 'resume.go',
                                  'quote': 'not in the source'}]
                 return {'findings': findings}
+            if kwargs.get('schema') is w.COVERAGE_SCHEMA:
+                audit_calls.append(payload)
+                return {'gaps': []}
             context = payload.get('sources', payload)
             draft_calls.append(context)
             self.assertEqual(context['documentation']['docs/resume.md'], '# Resume checkpoint\n\nOld.')
@@ -469,12 +474,18 @@ class Evidence(unittest.TestCase):
             (docs / 'resume.md').write_text('# Resume checkpoint\n\nOld.')
             (docs / 'unrelated.md').write_text('# Unrelated\n' + 'z' * 90_000)
             with patch.object(w, 'command'), patch.object(w, 'build_image'), patch.object(w, 'build_docs') as build, \
-                    patch.object(w, 'validate_changed_markdown'), patch.object(w, 'model_response', side_effect=model):
+                    patch.object(w, 'validate_changed_markdown'), patch.object(w, 'model_response', side_effect=model), \
+                    patch.object(w, 'job_summary') as summary:
                 reviewed, changes = w.draft_and_build({'sha': 'base'}, evidence, root)
         self.assertGreater(len(batch_calls), 1)
         self.assertEqual(len(draft_calls), 2)
+        self.assertEqual(len(audit_calls), 1)
+        self.assertEqual(audit_calls[0]['implementation_sources'][0]['source_findings'], [
+            {'finding': 'Resume uses a checkpoint', 'locator': 'resume.go', 'quote': 'resume from checkpoint'}])
+        summary.assert_any_call('Canonical coverage check found no verified gaps in the draft.')
         self.assertEqual(build.call_count, 2)
         self.assertIn(w.BUDGET_REVIEW_QUESTION, reviewed['clarifications'])
+        self.assertIn(w.COVERAGE_REVIEW_QUESTION, reviewed['clarifications'])
         self.assertEqual(changes, {'docs/resume.md': '# Resume checkpoint\n\nResume from a checkpoint.'})
         self.assertIn('patch', evidence['implementation_prs'][0]['files'][0])
 
@@ -516,7 +527,7 @@ class Evidence(unittest.TestCase):
         self.assertTrue(result[0]['files'][0]['patch_represented_by_pr'])
         self.assertEqual(result[0]['files'][1]['patch'], patch_text)
 
-    def test_commit_needs_merged_pr_into_selected_release_for_applicability(self):
+    def test_commit_uses_ticket_fix_version_unless_source_targets_another_release(self):
         commit_sha = 'abcdef7'
         prs = [
             {'repo': 'percona/percona-clustersync-mongodb',
@@ -526,16 +537,16 @@ class Evidence(unittest.TestCase):
              'pr': {'merged': True, 'base': {'ref': 'main'}},
              'commits': [{'sha': '1234567000000000000000000000000000000000'}]},
             {'repo': 'percona/other-repo',
-             'pr': {'merged': True, 'base': {'ref': '1.2.0'}},
+             'pr': {'merged': True, 'base': {'ref': '1.1.0'}},
              'commits': [{'sha': '7654321000000000000000000000000000000000'}]},
         ]
         commits = [{'repository': 'percona/percona-clustersync-mongodb', 'sha': commit_sha},
                    {'repository': 'percona/percona-clustersync-mongodb', 'sha': '1234567'},
-                   {'repository': 'percona/percona-clustersync-mongodb', 'sha': '7654321'}]
+                   {'repository': 'percona/other-repo', 'sha': '7654321'}]
         result = w.mark_commit_release_applicability(prs, commits, '1.2.0')
         self.assertEqual(result[0]['release_applicability'], 'verified_by_merged_release_pr')
-        self.assertEqual(result[1]['release_applicability'], 'unverified')
-        self.assertEqual(result[2]['release_applicability'], 'unverified')
+        self.assertEqual(result[1]['release_applicability'], 'assumed_for_ticket_fix_version')
+        self.assertEqual(result[2]['release_applicability'], 'explicitly_other_release')
 
     def test_ticket_requirements_and_comment_context_are_model_evidence(self):
         url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
@@ -624,7 +635,9 @@ class Evidence(unittest.TestCase):
         self.assertEqual(result['development_commits'][0]['files'][0]['patch'],
                          '@@ -1 +1,4 @@\n-old\n+new1\n+new2\n+new3\n+new4')
         self.assertEqual(result['unavailable_development_commit_details'], [])
-        self.assertIn('release applicability', result['development_pr_gap'])
+        self.assertEqual(result['development_commits'][0]['release_applicability'],
+                         'assumed_for_ticket_fix_version')
+        self.assertEqual(result['development_pr_gap'], [])
 
     def test_development_panel_reads_percona_lab_pull_requests_and_commits(self):
         pr_url = 'https://github.com/Percona-Lab/jenkins-pipelines/pull/4741'
@@ -667,14 +680,17 @@ class Evidence(unittest.TestCase):
             result = w.collect_sources(info)
         self.assertEqual(result['unavailable_source_pr_details'], [
             'https://github.com/percona-lab/jenkins-pipelines/pull/4741'])
-        self.assertIn(pr_url.lower(), result['development_pr_gap'].lower())
+        self.assertEqual(result['development_pr_gap'], [
+            'The worker could not retrieve full details for 1 linked PRs. Please provide public evidence for any change that affects this draft.'])
 
     def test_ticket_claim_is_allowed_in_both_model_passes(self):
         url = w.SITE + '/browse/PCSM-436'
         commit_url = 'https://github.com/percona/percona-clustersync-mongodb/commit/abcdef7'
+        unavailable_url = 'https://github.com/percona/percona-clustersync-mongodb/commit/1234567'
         evidence = {'jira': {'url': url, 'description': 'User intent'}, 'implementation_prs': []}
         evidence['development_commits'] = [{'url': commit_url, 'details_available': True,
-                                            'release_applicability': 'unverified'}]
+                                            'release_applicability': 'unverified'},
+                                           {'url': unavailable_url, 'details_available': False}]
         proposal = {'blocker': '', 'edits': [{'path': 'docs/start.md', 'old': 'Old.', 'new': 'New.'}],
                     'claims': [{'claim': 'Intent', 'source': url, 'locator': 'Description: acceptance criteria'}]}
         with tempfile.TemporaryDirectory() as directory:
@@ -689,7 +705,8 @@ class Evidence(unittest.TestCase):
             for payload in [model.call_args_list[0].args[0], model.call_args_list[1].args[0]['sources']]:
                 self.assertEqual(payload['jira']['description'], 'User intent')
                 self.assertIn(url, payload['allowed_claim_sources'])
-                self.assertNotIn(commit_url, payload['allowed_claim_sources'])
+                self.assertIn(commit_url, payload['allowed_claim_sources'])
+                self.assertNotIn(unavailable_url, payload['allowed_claim_sources'])
 
     def test_commits_tab_timeout_does_not_discard_complete_pr_evidence(self):
         pr_url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
@@ -709,7 +726,8 @@ class Evidence(unittest.TestCase):
                 patch.object(w, 'implementation_pr_evidence', return_value=(pr_evidence, False)):
             result = w.collect_sources(info)
         self.assertEqual(len(result['implementation_prs']), 1)
-        self.assertIn('automation read 0 linked commit records', result['development_pr_gap'])
+        self.assertEqual(result['development_pr_gap'], [
+            'The worker could not verify the full Jira commit list. Please identify any missing commit that changes behavior in this draft.'])
 
 
 class EditorialPolicy(unittest.TestCase):

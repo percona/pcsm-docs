@@ -10,6 +10,50 @@ from unittest.mock import patch
 import worker as w
 
 
+class ClarificationPriority(unittest.TestCase):
+    def test_release_conflict_and_all_relevant_questions_survive(self):
+        pr_url = 'https://github.com/percona/product/pull/42'
+        evidence = {
+            'release': '1.2.0',
+            'implementation_prs': [{'pr': {'number': 42, 'html_url': pr_url,
+                                            'base': {'ref': '1.1.0'}},
+                                    'research_findings': [{'claim': 'behavior'}]}],
+            'development_pr_gap': [f'Inventory gap {i}?' for i in range(5)],
+        }
+        release_question = w.source_release_questions(
+            evidence, {'claims': [{'source': pr_url}]})[0]
+        for existing_release in (True, False):
+            with self.subTest(existing_release=existing_release):
+                proposal = {'clarifications': ([release_question] if existing_release else [])
+                            + [w.COVERAGE_REVIEW_QUESTION, w.BUDGET_REVIEW_QUESTION, 'Other question?'],
+                            'claims': [{'source': pr_url}]}
+
+                w.merge_development_clarifications(proposal, evidence)
+
+                self.assertEqual(len(proposal['clarifications']), 9)
+                self.assertIn(release_question, proposal['clarifications'])
+                self.assertIn(w.COVERAGE_REVIEW_QUESTION, proposal['clarifications'])
+                self.assertIn(w.BUDGET_REVIEW_QUESTION, proposal['clarifications'])
+                for gap in evidence['development_pr_gap']:
+                    self.assertTrue(any(gap in question for question in proposal['clarifications']))
+                w.add_source_change_question(proposal)
+                self.assertIn(release_question, proposal['clarifications'])
+                self.assertEqual(len(proposal['clarifications']), 10)
+
+    def test_fitting_inventory_gaps_remain_separate(self):
+        proposal = {'clarifications': ['Existing question?']}
+        evidence = {'development_pr_gap': ['First gap?', 'Second gap?']}
+        w.merge_development_clarifications(proposal, evidence)
+        self.assertEqual(proposal['clarifications'], ['First gap?', 'Second gap?', 'Existing question?'])
+
+    def test_single_or_missing_inventory_gap(self):
+        proposal = {'clarifications': ['Existing question?']}
+        w.merge_development_clarifications(proposal, {'development_pr_gap': 'Single gap?'})
+        self.assertEqual(proposal['clarifications'], ['Single gap?', 'Existing question?'])
+        w.merge_development_clarifications(proposal, {})
+        self.assertEqual(proposal['clarifications'], ['Single gap?', 'Existing question?'])
+
+
 def event():
     return {'schema_version': 1, 'event_id': 'pcsm-12345-1795608000000-10045',
             'event_type': 'jira.issue.status_changed', 'site_url': w.SITE, 'board_id': 141,
