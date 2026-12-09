@@ -207,7 +207,7 @@ initial clone interrupted by failover and is not resumable; start a new run to r
 
 !!! info "Important"
 
-    To recover, start a new synchronization run on the `ACTIVE` instance. PCSM starts the initial clone again from the beginning. The interrupted clone leaves data on the target, and by default the new run fails when it finds that data. Clean up the target first, or start with `dropDbs` or `dropColls`. See [Existing target data](api.md#existing-target-data). Automatic recovery from the last checkpoint becomes available after the initial clone completes and PCSM enters the replication phase.
+    To recover, start a new synchronization run on the `ACTIVE` instance. PCSM starts the initial clone again from the beginning. Automatic recovery from the last checkpoint becomes available after the initial clone completes and PCSM enters the replication phase.
 
 See the [PCSM HTTP API](api.md) for information about the `/status` endpoint and [Start the replication](install/usage.md#start-the-replication) for information about starting a new synchronization run.
 
