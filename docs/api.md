@@ -26,8 +26,8 @@ Starts the replication process.
 |-----------|------|----------|-------------|
 | `includeNamespaces` | string[] | No | List of namespaces to include in replication (for example, ["db.*", "db.collection"]) |
 | `excludeNamespaces` | string[] | No | List of namespaces to exclude from replication |
-| `namespaceMapping` | object | No | Maps source database names to target database names. Collection names stay the same. See [Map source databases](#map-source-databases). |
-| `nsCollisionResolution` | string | No | Controls how PCSM handles existing target data. Use `failDbs` (default), `failColls`, `dropDbs`, or `dropColls`. See [Existing target data](#existing-target-data). |
+| `namespaceMapping` | object | No | Maps source database names to target database names. Collection names stay the same. Available starting with version 1.2.0. See [Map source databases](#map-source-databases). |
+| `nsCollisionResolution` | string | No | What {{pcsm.short}} does when the target already holds data where the run is about to write: `failDbs` (default), `failColls`, `dropDbs`, or `dropColls`. Available starting with version 1.2.0. See [Existing target data](#existing-target-data). |
 | `cloneSkipPresplit` | boolean | No | Set to `true` to skip pre-splitting collections on the sharded target. {{pcsm.short}} still shards each collection with the source shard key. If you omit this field, {{pcsm.short}} uses the value from its startup configuration, which defaults to `false`. Available starting with version 1.1.0. See [Skip pre-splitting](sharding.md#skip-pre-splitting). |
 | `targetWriteConcern` | string | No | The write concern for data writes on the target during the initial clone and replication. Set it to `"majority"` or a positive integer from `"1"` to `"2147483647"`, passed as a string. {{pcsm.short}} rejects `"0"` and custom named write concerns. If you omit this field, {{pcsm.short}} uses `"majority"`. The `/resume` endpoint ignores this field. Available starting with version 1.1.0. See [Configure target write concern](install/usage.md#configure-target-write-concern) for usage and rollback risks. |
 | `replNumWorkers` | int | No | Controls how many concurrent replication worker goroutines PCSM uses to apply DML (insert/update/replace/delete) events to the target cluster.|
@@ -74,11 +74,14 @@ Example:
 
 #### Map source databases
 
-Use namespace mapping when you need a different database name on the target. Configure the mapping at the start of the run. You can't change the mapping during the run.
+By default, {{pcsm.short}} writes each source database to a database with the same name on the target. With namespace mapping, you can replicate a source database under a different name. This helps in a partial migration where the target already uses the source's database names. Available starting with version 1.2.0.
 
-Use a PCSM server that supports namespace mapping. A 1.1.0 server ignores `namespaceMapping`. The run then uses the original database names. In a high availability deployment, use the same supported PCSM version on every instance throughout the migration.
+The mapping works at the database level. Collection names stay the same, and any database you don't map keeps its name.
 
-To replicate `dbA.orders` into `dbB.orders`, use one of these methods:
+!!! warning
+    Make sure every {{pcsm.short}} instance runs version 1.2.0 or later before you start. A 1.1.0 server ignores `namespaceMapping` and starts the run with the original database names. In a high availability deployment, keep all instances on the same version until the migration is finalized.
+
+For example, to replicate `dbA.orders` into `dbB.orders`:
 
 === "Command line"
 
@@ -94,50 +97,87 @@ To replicate `dbA.orders` into `dbB.orders`, use one of these methods:
       --data '{"includeNamespaces":["dbA.orders"],"namespaceMapping":{"dbA":"dbB"}}'
     ```
 
-Namespace filters match source names. PCSM clones `dbA.orders` into `dbB.orders`. PCSM applies subsequent changes to `dbB.orders`.
+Namespace filters always match source names. That's why the filter above says `dbA.orders` and not `dbB.orders`. {{pcsm.short}} clones the collection into `dbB.orders` and applies all later changes there.
 
-Use explicit database names in the mapping. PCSM doesn't accept collection names or patterns as mapping entries. Unmapped databases keep their names. PCSM applies each mapping once. For example, with `a=b` and `b=c`, source `a` uses target `b`.
+To map several databases, repeat the flag or separate the pairs with commas. Both commands below do the same thing:
 
-Repeat `--namespace-mapping` or pass comma-separated `src=dst` pairs. Use the HTTP API for database names that contain `,` or `=`. If several entries use the same source key, the last target wins. A self-mapping leaves the database name unchanged.
+```bash
+pcsm start --namespace-mapping "dbA=dbB" --namespace-mapping "dbC=dbD"
+pcsm start --namespace-mapping "dbA=dbB,dbC=dbD"
+```
 
-When using the HTTP API, send `namespaceMapping` once as a JSON object with string values. You can omit the field or use `{}` to run without a mapping. PCSM returns HTTP `400` for malformed input, such as `null`, a non-string value, or a repeated top-level `namespaceMapping` field.
+If a database name contains `,` or `=`, set the mapping in the `/start` request body. The command line can't express those names.
 
-PCSM checks that the namespace filter selects at least part of each mapped source database. Source and target database names must be 1 to 63 bytes. Source names cannot contain NUL, a slash, a backslash, a dot, a space, a double quote, `$`, or `*`. Target names also cannot contain `<`, `>`, `:`, `|`, or `?`. PCSM rejects duplicate targets and the reserved targets `admin`, `config`, `local`, and `percona_clustersync_mongodb` regardless of ASCII letter case.
+You set the mapping when you start the run, and you can't change it afterwards. {{pcsm.short}} stores the mapping with the run, so it survives a pause and resume as well as an HA failover. To confirm the mapping in use, look for `namespaceMapping` in the [`GET /status`](#get-status) response:
 
-Check `GET /status` for `"namespaceMapping": {"dbA": "dbB"}`. PCSM retains the mapping across pause and resume. Failover between instances on the same version also preserves the mapping.
+```json
+"namespaceMapping": { "dbA": "dbB" }
+```
 
-##### Existing target data
+##### Mapping rules
 
-Set `nsCollisionResolution` in the request body or use `pcsm start --ns-collision-resolution`.
+{{pcsm.short}} checks the mapping at start and refuses the run if an entry breaks one of these rules:
 
-| Policy | Behavior when a target name is occupied |
-|---|---|
-| `failDbs` (default) | Fails before writing to the occupied target database. |
-| `failColls` | Fails before writing to an occupied target collection or view. Use this policy to preserve unrelated collections in the target database. |
-| `dropDbs` | Drops the entire occupied target database on first use, including collections outside the replication filter. |
-| `dropColls` | Drops and recreates each collection the run copies or recreates. |
+* Each entry maps one database name to another. Collection names and patterns such as `dbA.*` are not accepted.
+* A database name is 1 to 63 bytes long. A source name can't contain NUL, `/`, `\`, `.`, a space, `"`, `$`, or `*`. A target name also can't contain `<`, `>`, `:`, `|`, or `?`.
+* The target can't be `admin`, `config`, `local`, or `percona_clustersync_mongodb`, in any letter case.
+* Two source databases can't map to the same target. {{pcsm.short}} ignores letter case when it compares targets.
+* The namespace filter must select at least part of every source database you map.
 
-Collision checks do not detect or coordinate with other writers. Keep other writers out of target databases under `failDbs` and `dropDbs`. Under `failColls`, keep other writers away from collection names the run uses.
+Some entries look odd but are accepted:
 
-##### Source `dropDatabase` events
+* Mapping a database to itself changes nothing.
+* If the same source database appears more than once, the last entry wins.
+* Mappings don't chain. With `dbA=dbB` and `dbB=dbC`, {{pcsm.short}} writes `dbA` to `dbB` and `dbB` to `dbC`.
 
-Source `dropDatabase` events affect the mapped target database. Namespace filters match source names.
-
-| Policy | After the initial clone | During the initial clone |
-|---|---|---|
-| `failDbs`, `dropDbs` | PCSM drops the target database used by the run, even when the filter selects only some source collections. | PCSM drops selected collections only. |
-| `failColls` | PCSM drops only the collections and views this run created in the target database. | PCSM drops those collections and views when the filter selects the source database. |
-| `dropColls` | PCSM drops all target collections and views only when the filter selects the full source database. | PCSM drops all target collections and views only when the filter selects the full source database. |
+In the request body, `namespaceMapping` must be a JSON object with string values. Leave the field out or send `{}` to run without a mapping. For anything else, such as `null` or a non-string value, {{pcsm.short}} returns HTTP `400` with the reason in the response.
 
 ##### Mapping failures and recovery
 
-A mapping collision occurs when two source databases resolve to the same target database at the same time. For example, `dbA=dbB` can conflict with an unmapped source database named `dbB`. The collision fails the run under every policy before the second source database writes there.
+Two problems can pass the start checks and fail the run later.
 
-The full target namespace (`database.collection`) can be at most 255 bytes for an unsharded collection or view and 235 bytes for a sharded collection. A longer target database name can put a collection over this limit.
+**Mapping collision.** Two source databases in the same run end up on the same target database. This happens when you map `dbA=dbB` and the run also replicates a source database named `dbB` that you didn't map. The run fails under every collision policy, before the second database writes anything to the target. Dropping the target database doesn't help, because it already holds data from the first source database.
 
-For a mapping collision or an oversized namespace found in the initial clone inventory, `/start` can return `{"ok": true}`. Check `GET /status` for the failure. Correct the mapping or filter, then start the run again.
+**Target namespace too long.** A longer database name makes the full `database.collection` name longer on the target than on the source. MongoDB allows up to 255 bytes, or 235 bytes for a sharded collection on a sharded target. Whether a name fits depends on the collection name too, so {{pcsm.short}} can't catch this at start. The run fails before it sends the command with the oversized name, and the error starts with `invalid namespace mapping`.
 
-If either error stops replication after the clone, `pcsm resume --from-failure` replays the failed event and encounters the same error. [Stop every PCSM instance and reset the stored state](high-availability.md#reset-ha-state). Handle the data left on the target as existing target data before you start a new run with a corrected mapping or filter.
+What you do next depends on when the run failed:
+
+| When the run fails | What to do |
+|---|---|
+| Before the initial clone copies data | `/start` still returns `{"ok": true}`, so check `GET /status` for the failure. Fix the mapping or the namespace filter and start the run again. |
+| During replication | `pcsm resume --from-failure` replays the same event and fails again. Stop every {{pcsm.short}} instance and [reset the stored state](high-availability.md#reset-ha-state). Then start a new run with a corrected mapping or filter. The target still holds data from the failed run, so treat it as [existing target data](#existing-target-data): clean it up, or start with `dropDbs` or `dropColls`. |
+
+#### Existing target data
+
+Before version 1.2.0, {{pcsm.short}} dropped and recreated every selected collection on the target when a run started. Starting with 1.2.0, {{pcsm.short}} first checks whether the target already holds data where the run is about to write. By default, it stops instead of overwriting that data.
+
+To choose a different behavior, set `nsCollisionResolution` in the request body or pass `--ns-collision-resolution` to `pcsm start`. The policy applies to the whole run, with or without a namespace mapping. {{pcsm.short}} rejects the start if the value is not one of the four below.
+
+| Policy | What happens when the target is occupied |
+|---|---|
+| `failDbs` (default) | The run fails before it writes to a target database that already exists. The error lists every occupied database. |
+| `failColls` | The run fails before it writes to a target collection or view that already exists. Other collections in the same database are fine. Use this policy when the target database also holds data that the run doesn't touch. |
+| `dropDbs` | {{pcsm.short}} drops the whole occupied database, including collections outside your namespace filter, and continues. |
+| `dropColls` | {{pcsm.short}} doesn't check. It drops each collection right before it copies or recreates it. This is how versions before 1.2.0 behaved. |
+
+Keep the following in mind:
+
+* With `failDbs` and `failColls`, `/start` still returns `{"ok": true}`. Check `GET /status` to see whether the run failed on occupied target data.
+* {{pcsm.short}} never drops `admin`, `config`, `local`, or `percona_clustersync_mongodb`.
+* `failDbs` and `dropDbs` need the `dropDatabase` privilege on the target. The roles listed in [Configure authentication](install/authentication.md) don't grant it. Without it, the run fails with an `Unauthorized` error the first time it has to drop a database.
+* {{pcsm.short}} only tracks what the run itself created. It doesn't detect other applications or other {{pcsm.short}} runs that write to the same target. Until the run ends, keep other writers out of the target databases the run uses (`failDbs`, `dropDbs`) or away from its collection names (`failColls`).
+
+#### Source `dropDatabase` events
+
+When someone drops a database on the source, the effect on the target depends on the policy and on whether the initial clone has finished. With a namespace mapping, the drop applies to the mapped target database.
+
+| Policy | After the initial clone | During the initial clone |
+|---|---|---|
+| `failDbs`, `dropDbs` | {{pcsm.short}} drops the whole target database, even if your filter selects only some of its collections. | {{pcsm.short}} drops only the selected collections. |
+| `failColls` | {{pcsm.short}} drops only the collections and views that this run created in the target database. | The same, if the filter selects the source database. |
+| `dropColls` | {{pcsm.short}} drops every collection and view in the target database, but only if the filter selects the whole source database. | The same. |
+
+If the run uses that target database for another source database, {{pcsm.short}} leaves it untouched and replication continues.
 
 ### POST /finalize
 
@@ -244,7 +284,8 @@ The following are response fields:
 | `lagTimeSeconds` | number | Current lag time in logical seconds between source and target clusters. |
 | `eventsRead` | number | Total number of events read from the source |
 | `eventsApplied` | number | Total number of events applied to the target |
-| `namespaceMapping` | object | Source-to-target database mapping for the run. PCSM omits this field if the run has no mapping. |
+| `namespaceMapping` | object | Source-to-target database mapping for the run. {{pcsm.short}} omits this field if the run has no mapping. |
+| `nsCollisionResolution` | string | Collision policy for the run. See [Existing target data](#existing-target-data). |
 | `lastReplicatedOpTime.ts` | string | The timestamp of the last replicated operation time.  |
 | `lastReplicatedOpTime.isoDate` | date.Time | The human-readable representation of the last replicated operation time.  |
 | `initialSync.completed` | boolean | Initial sync completion status |

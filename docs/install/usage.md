@@ -10,8 +10,8 @@ You can interact with {{pcsm.full_name}} using the command-line interface or via
 
 For command-line subcommands, responses are written to `stdout` while logs and errors are written to `stderr`. For details on capturing command output, see [Logging](../logging.md).
 
-!!! warning "Check existing target data before starting replication"
-    PCSM 1.1.0 overwrites selected target collections when replication starts. PCSM 1.2.0 uses `failDbs` by default. The policy stops a run when a target database is occupied. Use `failColls` to keep unrelated collections in an occupied target database. The `dropDbs` policy deletes the entire occupied target database, including collections outside the replication filter. After the initial clone, a source `dropDatabase` event can delete a target database the run uses under `failDbs` or `dropDbs`. A partial namespace filter does not prevent the full database drop. See [Existing target data](../api.md#existing-target-data) and [source `dropDatabase` behavior](../api.md#source-dropdatabase-events).
+!!! warning "Check existing target data before you start"
+    Starting with version 1.2.0, {{pcsm.short}} stops a run by default if a target database it needs already holds data. Earlier versions dropped and recreated the selected collections. You can choose another policy, but some policies drop whole databases, including collections outside your filter. A database dropped on the source can also remove the target database. Read [Existing target data](../api.md#existing-target-data) and [Source `dropDatabase` events](../api.md#source-dropdatabase-events) before you start.
 
 ## Start the replication
 
@@ -136,7 +136,7 @@ When both include and exclude filters are used, the exclude filter takes precede
     }'
     ```
 
-To replicate selected collections into a database with a different name, [map the source database at start](../api.md#map-source-databases). Use source database and collection names in the filters.
+To replicate the selected collections into a database with a different name, [map the source database](../api.md#map-source-databases) when you start the run. The filters keep using the source names.
 
 ## Pause the replication
 
