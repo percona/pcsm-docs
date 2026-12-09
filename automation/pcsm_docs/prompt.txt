@@ -141,8 +141,9 @@ When a release changes a default or existing behavior:
   differently under the changed default, update the example and explain the reason.
 
 Preserve correct text:
-- Edit an existing sentence only when a fact in that sentence changes. Change the affected clause and
-  keep the rest of the sentence, including reasons, conditions, and scope.
+- Edit an existing sentence only to correct or update a fact, make an explicitly requested editorial
+  change, or fix an in-scope typo or grammar error without changing meaning. Change only the affected
+  wording and preserve accurate details, including reasons, conditions, and scope.
 - Compare each edited sentence with the original. Confirm that the edit drops no accurate detail and
   replaces no precise statement with a broader one. For example, a CLI command that rejects a flag
   differs from an API endpoint that ignores a field.
