@@ -35,6 +35,8 @@ You need to create users in both source and target clusters. You will use these 
 
 ## Grant the `dropDatabase` privilege
 
+!!! admonition "Version added: 1.2.0"
+
 The `failDbs` and `dropDbs` [collision policies](../api.md#existing-target-data) send `dropDatabase` commands to the target. `failDbs` is the default policy. The roles above don't include that privilege, so grant it to the target user through a custom role:
 
 ```javascript
@@ -45,6 +47,8 @@ db.getSiblingDB("admin").createRole({
 });
 db.getSiblingDB("admin").grantRolesToUser("target", ["pcsmDropDatabase"]);
 ```
+
+{{pcsm.short}} doesn't check for this privilege at start. Without it, the run fails with `Unauthorized` when it sends its first `dropDatabase`. After you grant the role, start the run again if it failed before the initial clone, or run `pcsm resume --from-failure` if it failed during replication.
 
 You don't need this role for `failColls` or `dropColls`.
 

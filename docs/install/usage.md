@@ -11,7 +11,7 @@ You can interact with {{pcsm.full_name}} using the command-line interface or via
 For command-line subcommands, responses are written to `stdout` while logs and errors are written to `stderr`. For details on capturing command output, see [Logging](../logging.md).
 
 !!! warning "Check existing target data before you start"
-    Starting with version 1.2.0, {{pcsm.short}} stops a run by default if a target database it needs already holds data. Earlier versions dropped and recreated the selected collections. You can choose another policy, but some policies drop whole databases, including collections outside your filter. A database dropped on the source can also remove the target database. Read [Existing target data](../api.md#existing-target-data) and [Source `dropDatabase` events](../api.md#source-dropdatabase-events) before you start.
+    Starting with version 1.2.0, {{pcsm.short}} stops a run by default if a target database it needs already exists. Earlier versions dropped and recreated the selected collections. You can choose another policy, but some policies drop whole databases, including collections outside your filter. A database dropped on the source can also remove the target database. Read [Existing target data](../api.md#existing-target-data) and [Source `dropDatabase` events](../api.md#source-dropdatabase-events) before you start.
 
 ## Start the replication
 

@@ -45,7 +45,7 @@ The workflow for {{pcsm.short}} depends on your MongoDB deployment topology. Sel
 
     You run a MongoDB Atlas 8.0 deployed as a replica set. You need to migrate to the latest 8.0 release of Percona Server for MongoDB, which also supports replica sets. You have a strict requirement to migrate with near-zero downtime; therefore, using logical backups with [Percona Backup for MongoDB :octicons-link-external-16:](https://docs.percona.com/percona-backup-mongodb/features/logical.html) is not an option.
 
-    A solution is to use {{pcsm.full_name}}. MongoDB Atlas is your source and a Percona Server for MongoDB replica set is your target. During startup, {{pcsm.short}} checks the target for existing data. By default, the run stops if a target database it needs already holds data. Because this process can generate substantial network traffic and put additional load on the source and target, run {{pcsm.short}} on a dedicated host located as close to the target as possible to minimize latency.
+    A solution is to use {{pcsm.full_name}}. MongoDB Atlas is your source and a Percona Server for MongoDB replica set is your target. During startup, {{pcsm.short}} checks the target for existing data. By default, the run stops if a target database it needs already exists. Because this process can generate substantial network traffic and put additional load on the source and target, run {{pcsm.short}} on a dedicated host located as close to the target as possible to minimize latency.
 
     ### Workflow steps
 
@@ -57,14 +57,14 @@ The workflow for {{pcsm.short}} depends on your MongoDB deployment topology. Sel
     2. **Start the replication**
 
         !!! info "Important"
-            Starting with version 1.2.0, a run stops by default if a target database it needs already holds data. Earlier versions dropped and recreated the selected collections. To overwrite existing data, choose a drop policy. See [Existing target data](api.md#existing-target-data).
+            Starting with version 1.2.0, a run stops by default if a target database it needs already exists. Earlier versions dropped and recreated the selected collections. To overwrite existing data, choose a drop policy. See [Existing target data](api.md#existing-target-data).
         
         Call the `start` command. {{pcsm.short}} prepares the target collections and begins the replication process. For each selected collection, {{pcsm.short}} performs the following actions:
         {.power-number}
 
         1. **Check for existing data**
 
-            If the target collection already exists, {{pcsm.short}} follows the collision policy. It drops the collection under `dropDbs` and `dropColls`. Under `failDbs` and `failColls`, the run fails.
+            {{pcsm.short}} applies the [collision policy](api.md#existing-target-data). With the default `failDbs`, the run fails if the target database already exists. With `failColls`, it fails only if the collection itself exists. `dropDbs` drops the existing database and `dropColls` drops the existing collection.
 
         2. **Recreate collection**
 

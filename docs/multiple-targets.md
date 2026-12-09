@@ -26,7 +26,7 @@ Every instance runs the full replication workflow on its own: clone, replication
 Map out which instance owns which namespaces and which target before you start. You need that mapping again for every command you run, and it is the only record of which instance owns which data.
 
 !!! warning "Check target data before you start"
-    Starting with version 1.2.0, `pcsm start` fails by default if a target database it needs already holds data. Earlier versions dropped and recreated the collections that match your filter. Review each filter and the [collision policies](api.md#existing-target-data) before you start.
+    Starting with version 1.2.0, `pcsm start` fails by default if a target database it needs already exists. Earlier versions dropped and recreated the collections that match your filter. Review each filter and the [collision policies](api.md#existing-target-data) before you start.
 
 The examples below use target clusters with no pre-existing application namespaces. They replicate `db_0` to the first target and `db_1` to the second. Select the tab that matches your deployment.
 
