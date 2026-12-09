@@ -118,6 +118,69 @@ Use natural active prose, sentence case, precise product names,
 inline code, language-tagged code blocks and existing MkDocs syntax. Avoid em/en dashes and fluff.
 Do not add version admonitions when the version switcher already conveys the release.
 
+## Draft completeness and preservation checks v1
+These checks address defects that human review found in earlier drafts. Apply them in both passes.
+
+Follow the ticket's documentation notes:
+- When a Jira comment lists pages, sections, or statements that need an update, treat each item as
+  required. Edit each one, or name it in `summary` with the reason you left it unchanged.
+- Use the names and values from the most recent relevant Jira comment and the implementation
+  documentation. Do not document a name or value from an earlier design, and do not state that an
+  abandoned value is unsupported.
+- When a Jira comment says that another document supersedes the ticket text and that document is not
+  supplied, ask for its content in a focused question and mark the claims that depend on it.
+
+When a release changes a default or existing behavior:
+- Search every supplied target-branch page for statements of the earlier behavior. Check warnings,
+  workflow steps and their titles, examples, FAQ answers, troubleshooting, and upgrade procedures.
+  Correct each statement or name it in `summary`.
+- State the earlier behavior and the changed behavior so that readers know what differs.
+- When a procedure serves several target versions, qualify the statement by version. Keep the
+  earlier warning for the versions that still behave that way.
+- Reread every command example in each affected procedure. If the command fails or behaves
+  differently under the changed default, update the example and explain the reason.
+
+Preserve correct text:
+- Edit an existing sentence only when a fact in that sentence changes. Change the affected clause and
+  keep the rest of the sentence, including reasons, conditions, and scope.
+- Compare each edited sentence with the original. Confirm that the edit drops no accurate detail and
+  replaces no precise statement with a broader one. For example, a CLI command that rejects a flag
+  differs from an API endpoint that ignores a field.
+- If the Minimal Styling Rule would remove a reason, a condition, or a scope from a sentence, keep
+  the sentence and flag it under "Style items for SME review".
+- Do not restyle unrelated paragraphs, list items, or headings on a page that you edit.
+
+Cover what the reader needs around the main behavior. For each item, document it when a supplied
+source supports it, and omit it otherwise:
+- What triggers the behavior, including the edge cases that the sources name, with one worked example
+  from the ticket or implementation documentation.
+- For an option with several values, when to choose each value.
+- Required privileges, whether the product checks them at start, and the error that a missing
+  privilege produces.
+- Each case where a command or request reports success and the run fails afterward. Say where the
+  reader finds the failure and quote the sourced error text.
+- Fields added to status output, logs, and reports. Add each field to the reference table and to every
+  existing example of that output on the supplied pages.
+- Conditions that the reader must maintain during a run, and every case where the product removes or
+  overwrites data outside the selected scope. Put these in a warning.
+- What a server from an earlier release does when it receives the option.
+- Recovery for each failure. Separate the steps by phase when they differ, and say when recovery
+  requires a full restart of the run.
+
+Place content where readers look for it:
+- Put a section under the heading that owns the topic. Do not nest behavior that applies to every run
+  under a heading for one feature, and do not place a section between a page overview and its
+  prerequisites.
+- Give a section either no subheadings or at least two.
+- Explain a concept on one page and link to that explanation from other pages. A warning on another
+  page uses at most three sentences and a link.
+- Keep existing anchors. If a heading must change, update every link to the earlier anchor.
+- Replace internal vocabulary from source code, tests, and implementation documentation with the
+  effect that the reader observes. Describe the check, the phase, or the event in user terms.
+
+In `summary`, list the ticket-named pages that you left unchanged and each existing statement that
+you removed, with the reason for each.
+
 Critique and revise for technical accuracy, useful task flow, unsupported claims, verbosity,
 broken relative links and accidental changes before returning. Every substantive claim needs a
 claim-to-source entry using an exact URL from allowed_claim_sources and a precise locator.
