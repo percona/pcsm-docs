@@ -517,7 +517,7 @@ class Evidence(unittest.TestCase):
         self.assertTrue(result[0]['files'][0]['patch_represented_by_pr'])
         self.assertEqual(result[0]['files'][1]['patch'], patch_text)
 
-    def test_commit_needs_merged_pr_into_selected_release_for_applicability(self):
+    def test_commit_uses_ticket_fix_version_unless_source_targets_another_release(self):
         commit_sha = 'abcdef7'
         prs = [
             {'repo': 'percona/percona-clustersync-mongodb',
@@ -527,16 +527,16 @@ class Evidence(unittest.TestCase):
              'pr': {'merged': True, 'base': {'ref': 'main'}},
              'commits': [{'sha': '1234567000000000000000000000000000000000'}]},
             {'repo': 'percona/other-repo',
-             'pr': {'merged': True, 'base': {'ref': '1.2.0'}},
+             'pr': {'merged': True, 'base': {'ref': '1.1.0'}},
              'commits': [{'sha': '7654321000000000000000000000000000000000'}]},
         ]
         commits = [{'repository': 'percona/percona-clustersync-mongodb', 'sha': commit_sha},
                    {'repository': 'percona/percona-clustersync-mongodb', 'sha': '1234567'},
-                   {'repository': 'percona/percona-clustersync-mongodb', 'sha': '7654321'}]
+                   {'repository': 'percona/other-repo', 'sha': '7654321'}]
         result = w.mark_commit_release_applicability(prs, commits, '1.2.0')
         self.assertEqual(result[0]['release_applicability'], 'verified_by_merged_release_pr')
-        self.assertEqual(result[1]['release_applicability'], 'unverified')
-        self.assertEqual(result[2]['release_applicability'], 'unverified')
+        self.assertEqual(result[1]['release_applicability'], 'assumed_for_ticket_fix_version')
+        self.assertEqual(result[2]['release_applicability'], 'explicitly_other_release')
 
     def test_ticket_requirements_and_comment_context_are_model_evidence(self):
         url = 'https://github.com/percona/percona-clustersync-mongodb/pull/302'
@@ -625,7 +625,8 @@ class Evidence(unittest.TestCase):
         self.assertEqual(result['development_commits'][0]['files'][0]['patch'],
                          '@@ -1 +1,4 @@\n-old\n+new1\n+new2\n+new3\n+new4')
         self.assertEqual(result['unavailable_development_commit_details'], [])
-        self.assertEqual(result['development_commits'][0]['release_applicability'], 'unverified')
+        self.assertEqual(result['development_commits'][0]['release_applicability'],
+                         'assumed_for_ticket_fix_version')
         self.assertEqual(result['development_pr_gap'], [])
 
     def test_development_panel_reads_percona_lab_pull_requests_and_commits(self):
@@ -670,7 +671,7 @@ class Evidence(unittest.TestCase):
         self.assertEqual(result['unavailable_source_pr_details'], [
             'https://github.com/percona-lab/jenkins-pipelines/pull/4741'])
         self.assertEqual(result['development_pr_gap'], [
-            'The worker could not retrieve full details for 1 linked PRs. Please review those source changes.'])
+            'The worker could not retrieve full details for 1 linked PRs. Please provide public evidence for any change that affects this draft.'])
 
     def test_ticket_claim_is_allowed_in_both_model_passes(self):
         url = w.SITE + '/browse/PCSM-436'

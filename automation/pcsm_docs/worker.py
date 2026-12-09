@@ -557,27 +557,71 @@ def deduplicate_commit_patches(prs, commits):
     return commits
 
 
+def explicit_release_targets(text, release):
+    """Return release versions explicitly named as targets in source text."""
+    if not release or not isinstance(text, str):
+        return []
+    expected = release.casefold().removeprefix('v')
+    pattern = re.compile(
+        r'\b(?:target(?:s|ed|ing)?|planned\s+for|intended\s+for|'
+        r'backport(?:ed)?|cherry[- ]pick(?:ed)?|release\s+target|'
+        r'available\s+(?:starting|in)|'
+        r'introduced\s+in|fix\s+version)\s*(?::|=|is|to|for)?\s*'
+        r'(?:release\s+)?(?:PCSM\s+)?v?(\d+(?:\.\d+){1,2})\b', re.IGNORECASE)
+    return sorted({match.casefold().removeprefix('v') for match in pattern.findall(text)
+                   if match.casefold().removeprefix('v') != expected})
+
+
+def explicit_source_release_targets(pr, release):
+    """Find release targets that conflict with the Jira Fix Version."""
+    if not release:
+        return []
+    targets = set(pr.get('explicit_release_target') or [])
+    base = str((pr.get('base') or {}).get('ref') or '')
+    branch_version = re.fullmatch(
+        r'(?:(?:release|version)[-_/])?v?(\d+(?:\.\d+){1,2})', base, re.IGNORECASE)
+    if branch_version:
+        version = branch_version.group(1).casefold()
+        if version != release.casefold().removeprefix('v'):
+            targets.add(version)
+    targets.update(explicit_release_targets(
+        (pr.get('title') or '') + '\n' + (pr.get('body') or ''), release))
+    return sorted(targets)
+
+
 def mark_commit_release_applicability(prs, commits, release):
-    """Verify commit applicability only through a merged PR into the release branch."""
-    merged_release_commits = set()
+    """Use Jira Fix Version by default unless a linked source targets another release."""
+    pr_records = []
     for item in prs:
         pr = item.get('pr') or {}
         repo = normalize_github_repo(item.get('repo'))
-        if pr.get('merged') is not True or (pr.get('base') or {}).get('ref') != release:
+        if not repo:
             continue
-        if repo:
-            merged_release_commits.update(
-                (repo, str(commit.get('sha')).lower())
-                for commit in item.get('commits', []) if commit.get('sha'))
+        for linked in item.get('commits', []):
+            sha = str(linked.get('sha') or '').lower()
+            if sha:
+                pr_records.append((repo, sha, pr))
     for commit in commits:
         repo = normalize_github_repo(commit.get('repository'))
         sha = str(commit.get('sha') or '').lower()
-        commit['release_applicability'] = (
-            'verified_by_merged_release_pr'
-            if repo and sha and any(pr_repo == repo and
-                                    (pr_sha.startswith(sha) or sha.startswith(pr_sha))
-                                    for pr_repo, pr_sha in merged_release_commits)
-            else 'unverified')
+        related = [(pr_repo, pr_sha, pr) for pr_repo, pr_sha, pr in pr_records
+                   if repo and sha and repo == pr_repo
+                   and (pr_sha.startswith(sha) or sha.startswith(pr_sha))]
+        on_release = any(
+            pr.get('merged') is True
+            and str((pr.get('base') or {}).get('ref') or '').casefold() == str(release or '').casefold()
+            for _, _, pr in related)
+        targets = set(explicit_release_targets(commit.get('message', ''), release))
+        for _, _, pr in related:
+            targets.update(explicit_source_release_targets(pr, release))
+        commit['explicit_release_target'] = sorted(targets)
+        if on_release:
+            commit['release_applicability'] = 'verified_by_merged_release_pr'
+        elif targets:
+            commit['release_applicability'] = 'explicitly_other_release'
+        else:
+            commit['release_applicability'] = (
+                'assumed_for_ticket_fix_version' if release else 'unverified')
     return commits
 
 
@@ -1653,11 +1697,15 @@ def select_documentation(files, evidence, documents):
 
 
 def source_release_applicability(pr, release):
-    """Check whether a merged implementation PR targets the selected release branch."""
-    if pr.get('merged') is not True or not release:
+    """Default linked implementation PRs to the Jira Fix Version unless they target another release."""
+    if not release:
         return 'unverified'
+    if explicit_source_release_targets(pr, release):
+        return 'explicitly_other_release'
     base = str((pr.get('base') or {}).get('ref') or '').lower()
-    return 'verified_for_release' if base == str(release).lower() else 'unverified'
+    if pr.get('merged') is True and base == str(release).lower():
+        return 'verified_for_release'
+    return 'assumed_for_ticket_fix_version'
 
 
 def implementation_doc_excerpt(markdown, topic):
@@ -1877,6 +1925,8 @@ def summarize_implementation(evidence):
         pr = item['pr']
         metadata = {name: pr.get(name) for name in ('html_url', 'number', 'title', 'state', 'merged', 'merged_at')}
         metadata['base'] = {'ref': (pr.get('base') or {}).get('ref')}
+        metadata['explicit_release_target'] = explicit_source_release_targets(
+            pr, evidence.get('release'))
         metadata['release_applicability'] = source_release_applicability(pr, evidence.get('release'))
         records = [('PR description', pr.get('body'))]
         for kind in ('files', 'commits', 'discussion', 'reviews', 'inline_comments'):
@@ -1985,7 +2035,7 @@ def implementation_doc_reference_complete(item):
 
 
 def source_release_questions(evidence, proposal):
-    """Ask about release inclusion only for sources used by documented claims."""
+    """Ask only when a cited source explicitly targets a different release."""
     release = evidence.get('release')
     if not release:
         return []
@@ -1995,32 +2045,38 @@ def source_release_questions(evidence, proposal):
                  if (item.get('pr') or {}).get('html_url') in cited_sources}
     cited_prs.update(item.get('pr_url') for item in evidence.get('implementation_docs', [])
                       if item.get('url') in cited_sources and item.get('pr_url'))
-    sources = []
+    conflicts = {}
+
+    def add_conflict(targets, source):
+        for target in targets:
+            conflicts.setdefault(target, []).append(source)
+
     for item in evidence.get('implementation_prs', []):
         pr = item.get('pr') or {}
-        if (pr.get('html_url') in cited_prs and item.get('research_findings')
-                and source_release_applicability(pr, release) != 'verified_for_release'):
+        if pr.get('html_url') in cited_prs and item.get('research_findings'):
+            targets = explicit_source_release_targets(pr, release)
             number = pr.get('number')
-            if isinstance(number, int) and number > 0:
-                sources.append(f'PR #{number}')
+            if targets and isinstance(number, int) and number > 0:
+                add_conflict(targets, f'PR #{number}')
     for item in evidence.get('development_commits', []):
         if (item.get('url') in cited_sources and item.get('details_available')
                 and item.get('research_findings')
                 and not item.get('represented_by_prs')
-                and item.get('release_applicability') != 'verified_for_release'):
+                and item.get('release_applicability') == 'explicitly_other_release'):
+            targets = item.get('explicit_release_target') or explicit_release_targets(
+                item.get('message', ''), release)
             sha = str(item.get('sha') or '')
-            if re.fullmatch(r'[0-9a-fA-F]{7,64}', sha):
-                sources.append('commit ' + sha[:7])
-    sources = list(dict.fromkeys(sources))
-    if not sources:
-        return []
-    if len(sources) > 4:
-        source_label = 'the linked implementation changes'
-    elif len(sources) == 1:
-        source_label = 'the changes from ' + sources[0]
-    else:
-        source_label = 'the changes from ' + ', '.join(sources[:-1]) + ' and ' + sources[-1]
-    return [f'Does PCSM {release} include the documented behavior from {source_label}? Confirm against its release tag or branch.']
+            if targets and re.fullmatch(r'[0-9a-fA-F]{7,64}', sha):
+                add_conflict(targets, 'commit ' + sha[:7])
+    questions = []
+    for target, sources in sorted(conflicts.items()):
+        sources = list(dict.fromkeys(sources))
+        source_label = ', '.join(sources)
+        verb = 'targets' if len(sources) == 1 else 'target'
+        questions.append(
+            f'The Jira Fix Version is PCSM {release}, but {source_label} {verb} PCSM {target}. '
+            'Which release should this draft cover?')
+    return questions
 
 
 def implementation_doc_claim_locators(references):
@@ -2061,17 +2117,11 @@ def merge_worker_clarifications(proposal, required=()):
 
 def merge_development_clarifications(proposal, evidence):
     gaps = evidence.get('development_pr_gap') or []
-    if not gaps:
-        return
     if not isinstance(gaps, list):
         gaps = [gaps]
-    release_questions = source_release_questions(evidence)
-    current = proposal.get('clarifications', [])
-    reserved = sum(notice in current for notice in (COVERAGE_REVIEW_QUESTION, BUDGET_REVIEW_QUESTION))
-    available = MAX_CLARIFICATION_QUESTIONS - len(release_questions) - reserved
-    if len(gaps) > available:
-        gaps = gaps[:available - 1] + [' '.join(gaps[available - 1:])]
-    merge_worker_clarifications(proposal, release_questions + gaps)
+    release_questions = source_release_questions(evidence, proposal)
+    if gaps or release_questions:
+        merge_worker_clarifications(proposal, release_questions + gaps)
 
 
 def clean_env():
@@ -2409,7 +2459,7 @@ def draft_and_build(info, evidence, root):
     reviewed = validated_model_response(
         files, {'sources': evidence, 'proposal': proposal}, sources,
         'Pass 2: revise the draft and perform final cleanup. Check each claim against complete source evidence. '
-        'Do not call a feature available or shipped when release inclusion is unverified. Ask about release inclusion only when it changes this release-specific draft. Retain all source-supported feature behavior for human review. '
+        'Treat linked implementation sources as intended for the Jira Fix Version unless a source explicitly targets another release. Do not call a feature available or shipped without release-specific evidence. Ask about a conflicting release target only when it changes this draft. Retain all source-supported feature behavior for human review. '
         'Keep unsupported claims out of the documentation. Preserve and '
         'add specific clarification questions for unresolved evidence. Do not return a blocker '
         'solely because SME review is needed; return a blocker only if no safe, useful edit remains.',

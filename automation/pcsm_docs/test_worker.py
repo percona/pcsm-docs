@@ -11,21 +11,26 @@ import worker as w
 
 
 class ClarificationPriority(unittest.TestCase):
-    def test_release_question_and_inventory_gaps_survive_cap(self):
+    def test_release_conflict_and_all_relevant_questions_survive(self):
+        pr_url = 'https://github.com/percona/product/pull/42'
         evidence = {
             'release': '1.2.0',
-            'implementation_prs': [{'pr': {'number': 42}, 'research_findings': [{'claim': 'behavior'}]}],
+            'implementation_prs': [{'pr': {'number': 42, 'html_url': pr_url,
+                                            'base': {'ref': '1.1.0'}},
+                                    'research_findings': [{'claim': 'behavior'}]}],
             'development_pr_gap': [f'Inventory gap {i}?' for i in range(5)],
         }
-        release_question = w.source_release_questions(evidence)[0]
+        release_question = w.source_release_questions(
+            evidence, {'claims': [{'source': pr_url}]})[0]
         for existing_release in (True, False):
             with self.subTest(existing_release=existing_release):
                 proposal = {'clarifications': ([release_question] if existing_release else [])
-                            + [w.COVERAGE_REVIEW_QUESTION, w.BUDGET_REVIEW_QUESTION, 'Other question?']}
+                            + [w.COVERAGE_REVIEW_QUESTION, w.BUDGET_REVIEW_QUESTION, 'Other question?'],
+                            'claims': [{'source': pr_url}]}
 
                 w.merge_development_clarifications(proposal, evidence)
 
-                self.assertEqual(len(proposal['clarifications']), w.MAX_CLARIFICATION_QUESTIONS)
+                self.assertEqual(len(proposal['clarifications']), 9)
                 self.assertIn(release_question, proposal['clarifications'])
                 self.assertIn(w.COVERAGE_REVIEW_QUESTION, proposal['clarifications'])
                 self.assertIn(w.BUDGET_REVIEW_QUESTION, proposal['clarifications'])
@@ -33,6 +38,7 @@ class ClarificationPriority(unittest.TestCase):
                     self.assertTrue(any(gap in question for question in proposal['clarifications']))
                 w.add_source_change_question(proposal)
                 self.assertIn(release_question, proposal['clarifications'])
+                self.assertEqual(len(proposal['clarifications']), 10)
 
     def test_fitting_inventory_gaps_remain_separate(self):
         proposal = {'clarifications': ['Existing question?']}

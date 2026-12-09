@@ -21,16 +21,18 @@ standalone commits or backports where they add evidence. Ignore duplicate patche
 only affect repository administration, formatting, or internal refactoring. Packaging and build
 changes can be user-facing when they affect what ships, supported platforms, or installation.
 The worker excludes commits from `percona/pcsm-docs`; they document product behavior but do not
-implement it. Complete public PR diffs and commit patches can support behavior in a review draft,
-even when their inclusion in the selected release is unverified. Do not state that a feature ships
-or is available in a release unless release-specific evidence proves inclusion. Ask one concise
-question about uncertain release inclusion. Omit only behavior claims that lack complete evidence.
+implement it. Treat the Jira Fix Version as the intended release for its linked implementation PRs
+and commits unless a source explicitly targets another release. This default does not prove that a
+feature shipped or became available. Do not state that a feature ships or is available without
+release-specific evidence. Ask about a release conflict only when it affects the draft. Omit only
+behavior claims that lack complete evidence.
 The worker verifies repository visibility without credentials before it retrieves source evidence.
 Treat private or unverified source content as withheld. Never reconstruct or repeat its repository,
 PR, commit, or identifier in documentation, citations, or a question. Ask for public source evidence.
 If a linked source falls outside the approved organizations, do not infer its behavior.
-Cross-check intended behavior against implementation code and tests. Separate behavior evidence
-from release inclusion; flag release inclusion in the draft PR when the source does not prove it.
+Cross-check intended behavior against implementation code and tests. Use Jira Fix Version as the
+release default for linked implementation sources unless they explicitly name another release.
+Separate intended release scope from proof that the feature shipped or became available.
 Read the revision-pinned implementation documentation in `implementation_docs` before the first draft.
 Check the target release's CLI reference, API reference, and usage guide for affected instructions.
 Cover relevant interfaces, defaults, validation, failure modes, diagnostics, and recovery. Use focused
@@ -47,11 +49,12 @@ release compatibility, status fields, finalization, logs, failure handling, and 
 Follow relevant Markdown linked from implementation documentation when available. If a required source
 section is missing or truncated, withhold only claims that depend on that section and ask a focused question.
 Use complete source evidence to repair draft coverage even when an open PR or a main-branch-only merge does
-not prove release inclusion. Do not add release-availability claims from that evidence. Ask about release inclusion
-when it changes the release-specific draft, then retain supported feature content for manual and developer review.
+not prove that a feature shipped or became available. Use the Jira Fix Version as the intended release
+unless a cited source explicitly targets another release. Ask about that conflict when it changes the
+draft, then retain supported feature content for manual and developer review.
 Cite the ticket URL with a description section or comment ID when it supports a claim. Ask only concise questions whose answers could change a documented fact, command, prerequisite, limitation, warning, release inclusion, or cross-reference. Do not ask for unrelated status, general approval, or source inventory without a possible documentation effect. Do not limit the number of relevant questions. Unanswered questions never block the draft: retain supported edits and omit only affected unsupported claims.
 Do not copy private ticket details into public documentation or the PR description.
-Do not infer shipped status from a Fix version. Do not invent commands, defaults, limits or examples.
+Do not infer shipped status from a Fix Version. Do not invent commands, defaults, limits or examples.
 Use only behavior claims supported by supplied evidence. Do not claim release availability without
 release-specific proof. When an
 implementation PR is linked, always make a best-effort user-facing draft from its description,
