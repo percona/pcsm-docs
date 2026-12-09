@@ -2331,7 +2331,7 @@ def coverage_gaps(files, evidence, proposal, sources, scope=''):
         'Compare CLI and API examples for equivalent selected data when they describe the same operation. For namespace mapping, distinguish source filters from mapped target names, document overwrite and collision scope from verified policies, and warn when a policy can delete data outside the filter. Treat database mapping as name translation, not a collection rename. Apply MongoDB rename restrictions only to a replayed collection-rename operation supported by user-facing evidence. '
         'Use complete, public source evidence to repair supported gaps, even when release inclusion is not verified. Do not add release-availability claims from an open PR, a main-only merge, or a Fix Version. Flag uncertain release inclusion when it affects the draft. Do not claim a feature shipped based on a planned release. '
         'Read the pages together and accept a precise cross-reference. Do not require identical detail on every page. Ask only questions whose answers could change the documentation. Do not ask for general approval or source inventory. Do not block supported edits while questions remain. '
-        'For each source-backed gap, provide the docs path, source URL, exact source quote, and concise defect. For a structural issue, set source to `draft:<path>` and quote exact existing draft text. Return an empty list when no concrete gap remains. '
+        'For each source-backed gap, provide the docs path, source URL, exact source quote, and concise defect. For a defect in the draft itself, including an unsupported claim or structural issue, also report a gap with source `draft:<path>` and quote only the exact defective draft text. Return an empty list when no concrete gap remains. '
         + scope)
     result = model_response(payload, instruction, schema=COVERAGE_SCHEMA, max_output_tokens=3_000)
     canonical_text = {item['url']: ' '.join(item['content'].split()) for item in references}
@@ -2382,10 +2382,36 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
                 previous = {(gap['path'], gap['source'], gap['quote']) for gap in gaps}
                 unresolved = {(gap['path'], gap['source'], gap['quote']) for gap in remaining}
                 corrected_result = apply_edits(files, corrected, sources)
+                original_result = apply_edits(files, reviewed, sources)
 
                 def preserves_edit(edit):
                     content = corrected_result.get(edit['path'], files[edit['path']])
-                    return edit['new'] in content if edit['new'] else edit['old'] not in content
+                    original_content = original_result.get(edit['path'], files[edit['path']])
+                    replacement = edit['new']
+                    spans = []
+                    for gap in gaps:
+                        if gap['path'] != edit['path'] or gap['source'] != 'draft:' + edit['path']:
+                            continue
+                        pattern = r'\s+'.join(re.escape(part) for part in gap['quote'].split())
+                        matches = list(re.finditer(pattern, replacement))
+                        if len(matches) == 1 and len(list(re.finditer(pattern, original_content))) == 1:
+                            spans.append(matches[0].span())
+                    position = 0
+                    fragments = []
+                    for start, end in sorted(spans):
+                        if start > position:
+                            fragments.append(replacement[position:start])
+                        position = max(position, end)
+                    fragments.append(replacement[position:])
+                    offset = 0
+                    for fragment in fragments:
+                        if not fragment.strip():
+                            continue
+                        found = content.find(fragment, offset)
+                        if found < 0:
+                            return False
+                        offset = found + len(fragment)
+                    return True
 
                 preserves_existing_edits = all(preserves_edit(edit) for edit in reviewed['edits'])
                 original_questions = set(reviewed.get('clarifications', []))
