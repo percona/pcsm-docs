@@ -10,8 +10,8 @@ You can interact with {{pcsm.full_name}} using the command-line interface or via
 
 For command-line subcommands, responses are written to `stdout` while logs and errors are written to `stderr`. For details on capturing command output, see [Logging](../logging.md).
 
-!!! warning "Check target data before you start"
-    The default `failDbs` resolution stops when an in-scope target database already exists. `dropDbs` deletes the whole database. Target data outside namespace filters also disappears. `dropColls` deletes each selected collection before the copy or recreation. Review the [collision resolution options](#choose-a-collision-resolution) before you start.
+!!! warning "Check the target before you start"
+    Starting with version 1.2.0, a run stops by default if a target database it is about to write to already exists. Earlier versions dropped and recreated the selected collections instead. You can choose a different behavior, but two of the options delete target data, and one of them deletes whole databases, including collections outside your namespace filter. Read [Choose a collision resolution](#choose-a-collision-resolution) before you start.
 
 ## Start the replication
 
@@ -44,7 +44,13 @@ Then it uses [change streams :octicons-link-external-16:](https://www.mongodb.co
 
 ### Choose a collision resolution
 
-Set `--ns-collision-resolution` on `pcsm start`. For the HTTP API, set `nsCollisionResolution` in the `/start` request body.
+!!! admonition "Version added: 1.2.0"
+
+A namespace collision happens when a run is about to write to a target database or collection that already exists and that the run didn't create. The collision resolution tells {{pcsm.short}} what to do then: stop the run, or drop what is in the way.
+
+Earlier versions always dropped and recreated the selected collections. Now the run stops by default, so existing target data stays safe unless you say otherwise. This needs a server on version 1.2.0 or later: a 1.1.0 server ignores `nsCollisionResolution` and overwrites the selected collections.
+
+To choose a resolution, pass `--ns-collision-resolution` to `pcsm start` or set `nsCollisionResolution` in the `/start` request body:
 
 === "Command line"
 
@@ -60,36 +66,56 @@ Set `--ns-collision-resolution` on `pcsm start`. For the HTTP API, set `nsCollis
         --data '{"nsCollisionResolution":"failColls"}'
     ```
 
-| Value | Collision unit | Behavior |
-|-------|----------------|----------|
-| `failDbs` (default) | Database | PCSM stops before target writes when the target database contains a collection or view. |
-| `failColls` | Collection or view | PCSM stops before target writes when a required collection or view name exists. Other database names do not cause a collision. |
-| `dropDbs` | Database | PCSM drops an occupied target database before writing. The drop includes collections outside namespace filters. |
-| `dropColls` | Collection | PCSM skips collision checks and drops each selected target collection before a copy or recreation. |
+| Value | What {{pcsm.short}} checks | On a collision | Use it when |
+|-------|-----------------|----------------|-------------|
+| `failDbs` (default) | The target database | The run fails before it writes to that database. The error lists every occupied database. | The target databases don't exist yet. |
+| `failColls` | The exact collection or view name | The run fails before it writes to that collection or view. Other collections in the same database don't count. | The target database holds other data, but not the collections you're migrating. |
+| `dropDbs` | The target database | {{pcsm.short}} drops the whole database, including collections outside your namespace filter, and continues. | The whole target database is disposable. |
+| `dropColls` | Nothing | {{pcsm.short}} drops each selected collection right before it copies or recreates it. This is how earlier versions behaved. | You want the earlier overwrite behavior. |
 
-The values are case-sensitive. An omitted or empty value selects `failDbs`. The value `fail` is not supported. PCSM rejects any other value. No environment variable or server option sets the collision resolution.
+A target database counts as occupied if it holds any collection or view, even an empty one, and even one outside your namespace filter. Say you start a run with `--include-namespaces "db1.coll1"` and the default resolution. If `db1` exists on the target with anything in it, the run fails. With `failColls`, the same run goes ahead unless `db1.coll1` itself is already there.
 
-The CLI rejects unknown values before an `/start` request. The API returns `ok: false` with the error.
+{{pcsm.short}} never drops the `admin`, `config`, `local`, or `percona_clustersync_mongodb` databases.
 
-PCSM saves the selected value with the run. The setting remains in effect after a restart or HA takeover. `pcsm resume` cannot change the setting. Start another run to choose a different value.
+The values are case-sensitive. `pcsm start` rejects an unknown value before it sends the request, and the HTTP API returns `ok: false` with the error. There is no environment variable or server option for this setting.
 
-With `failDbs` or `failColls`, `pcsm start` can return `ok: true` before the clone checks target namespaces. Check `pcsm status` for `state: "failed"` and the collision error.
+The resolution belongs to the run. {{pcsm.short}} saves it and keeps it through a restart and an [HA takeover](../high-availability.md#checkpoint-recovery). `pcsm resume` has no flag for it and `/resume` ignores the field, so the only way to change it is to start a new run. To see which value a run uses, check `nsCollisionResolution` in the `pcsm status` output.
+
+With `failDbs` and `failColls`, `pcsm start` can return `ok: true` and the run can still fail. {{pcsm.short}} checks the target as the initial clone begins, before it copies anything. Later, during replication, it checks again at the first write to a database or collection it hasn't used yet, such as a database created on the source after the start. So run `pcsm status` after you start. A collision shows `state: "failed"` and an error like this one:
+
+```{.text .no-copy}
+start clone: check target databases: namespace collision: target database "db1" already exists
+```
+
+To fix it, see [Recover from a namespace collision](../troubleshooting.md#recover-from-a-namespace-collision).
+
+!!! warning "Keep other writers out of the target"
+    {{pcsm.short}} only tracks what the run itself created. It doesn't detect other applications, or another {{pcsm.short}} run, writing to the same target. Until the run ends, keep them out of the target databases the run uses (`failDbs`, `dropDbs`) or away from its collection names (`failColls`). With `failDbs`, once {{pcsm.short}} has checked a database, it treats everything in it as its own. A collection that someone else adds there later is not protected.
 
 ### Understand source database drops
 
-For source `dropDatabase` events after the initial clone, `failDbs` and `dropDbs` apply a full target database drop. PCSM drops each database the run uses, even when a collection filter excludes the source event. The drop removes target data outside namespace filters.
+When a database is dropped on the source, what happens on the target depends on the resolution and on whether the initial clone has finished.
 
-While the clone processes captured changes, PCSM applies source database drops per collection. With `dropColls`, a selected source database drop removes every non-system collection and view from the target database. With `failColls`, PCSM drops only collections and views owned by the run.
+| Resolution | After the initial clone | During the initial clone |
+|---|---|---|
+| `failDbs`, `dropDbs` | {{pcsm.short}} drops the whole target database, even if your filter selects only some of its collections. | {{pcsm.short}} drops only the selected collections. |
+| `failColls` | {{pcsm.short}} drops only the collections and views that this run created. | The same, if the filter selects the source database. |
+| `dropColls` | {{pcsm.short}} drops every non-system collection and view in the target database, including ones the run never copied, but only if the filter selects the whole source database. | The same. |
 
-On a sharded target, a full database drop also removes the primary shard assignment and zone ranges. The drop also removes `system.views` and `system.profile`. See [Sharding](../sharding.md#understand-target-database-drops).
+In other words, data outside your filter is not safe in a target database that the run uses.
+
+`failDbs` and `dropDbs` need the `dropDatabase` privilege on the target for this. See [Grant the `dropDatabase` privilege](authentication.md#grant-the-dropdatabase-privilege). On a sharded target, a database drop removes more than the collections. See [Target database drops](../sharding.md#target-database-drops).
 
 ### Handle source renames across filters
 
-With `failDbs` or `failColls`, a rename from an included namespace to an excluded namespace drops the run's copy. PCSM logs a warning. PCSM writes nothing to the destination.
+A rename on the source can move a collection across the edge of your namespace filter. The resolution decides how {{pcsm.short}} handles it.
 
-With `failDbs` or `failColls`, a rename from an excluded namespace to an included namespace fails the run. PCSM cannot copy the source data written before the rename.
+| Rename | `failDbs`, `failColls` | `dropDbs`, `dropColls` |
+|---|---|---|
+| Out of the filter: the old name is included, the new one isn't | {{pcsm.short}} drops its copy under the old name and logs a warning. It writes nothing at the new name. | {{pcsm.short}} applies the rename. If a collection already exists at the new name on the target, it is overwritten, even though it is outside the filter. |
+| Into the filter: the old name isn't included, the new one is | The run fails. Documents written before the rename were never copied, so {{pcsm.short}} can't build a complete copy. [Recovery](../troubleshooting.md#recover-from-a-namespace-collision) takes a new run. | {{pcsm.short}} skips the rename. |
 
-With `dropDbs` or `dropColls`, PCSM applies renames from included namespaces to excluded namespaces. PCSM skips renames from excluded namespaces to included namespaces.
+The same choice affects `$out`. With `failDbs` and `failColls`, the result of an `$out` into a collection that the filter includes by its exact name reaches the target after the initial sync. With `dropDbs` and `dropColls`, it doesn't, as in version 1.1.0.
 
 ### Configure target write concern
 
@@ -146,7 +172,7 @@ The following examples set the write concern to `1`:
 
 If you set both, the `--target-write-concern` flag takes precedence over `PCSM_TARGET_WRITE_CONCERN`. Only `pcsm start` reads the variable. The {{pcsm.short}} server ignores it and has no startup option for target write concern, so a run started without a per-run value uses `majority`. {{pcsm.short}} also ignores any write concern set in the target connection string.
 
-The write concern belongs to the run. PCSM saves the setting through checkpoint recovery and [HA takeover](../high-availability.md#checkpoint-recovery). `pcsm resume` and `/resume` ignore a write-concern change. Start another run to change the setting. Each run uses the selected collision resolution. Review the [target data behavior](#choose-a-collision-resolution) before another run.
+The write concern belongs to the run. {{pcsm.short}} saves the value and keeps it through checkpoint recovery and [HA takeover](../high-availability.md#checkpoint-recovery). Since `pcsm resume` and `/resume` don't accept a write concern, the only way to change it is to start a new run. Keep in mind that a new run follows the [collision resolution](#choose-a-collision-resolution), and by default it fails if the target databases still exist.
 
 To confirm which value is in effect, check the [logs](../logging.md). When a run starts or recovers, the clone and replication components log `Config: TargetWriteConcern: <value>`.
 
@@ -322,6 +348,7 @@ For general `/status` endpoint details, see the [{{pcsm.short}} HTTP API](../api
       "ok": true,
       "state": "finalized",
       "info": "Finalized",
+      "nsCollisionResolution": "failDbs",
       "lagTimeSeconds": 0,
       "eventsRead": 1234,
       "eventsApplied": 1234,

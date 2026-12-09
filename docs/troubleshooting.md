@@ -41,7 +41,7 @@ To recover PCSM, do the following:
     * Deletes the metadata collections 
     * Restores the `pcsm` service from the `failed` state
 
-    The reset retains application data from an interrupted clone. Clean the target before another run, or choose `dropDbs` or `dropColls` after you review their deletion scope.
+    The reset doesn't remove the application data that the interrupted clone copied to the target. Starting with version 1.2.0, the next run fails by default if those target databases still exist. Clean up the target before you start, or start with `dropDbs` or `dropColls` once you know what they delete. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution).
 
 3. Restart `pcsm`
 
@@ -57,13 +57,20 @@ To recover PCSM, do the following:
 
 ## Recover from a namespace collision
 
-Check `pcsm status` for `state: "failed"` and a namespace collision error. Remove or move occupied target data before another start.
+A namespace collision stops the run when the target already holds a database or collection that the run is about to write to. `pcsm status` then shows `state: "failed"` and an error like this one:
 
-For a collision during the initial clone, clean the target or select another collision resolution. Then start another run with `pcsm start`.
+```{.text .no-copy}
+start clone: check target databases: namespace collision: target database "db1" already exists
+```
 
-For a collision during replication, remove the reported target database or collection. Then run `pcsm resume --from-failure`. Keep the source oplog history for the saved resume position.
+What you do next depends on the failure:
 
-If the error reports `Unauthorized` for `dropDatabase`, grant the required target privilege. Resume from failure after a replication-time error. Start another run after a clone-time error.
+| Failure | What to do |
+|---|---|
+| Collision at start, before the clone copies data | Nothing on the target has changed. Move or drop the data that is in the way, keeping what you need, or pick another [collision resolution](install/usage.md#choose-a-collision-resolution). Then run `pcsm start` again. |
+| Collision during replication | Remove the reported target database (`failDbs`) or collection (`failColls`). Then run `pcsm resume --from-failure`, which replays the failed event. This works as long as the source oplog still covers the run's resume position. |
+| `Unauthorized` on `dropDatabase` | [Grant the `dropDatabase` privilege](install/authentication.md#grant-the-dropdatabase-privilege). Then run `pcsm start` again if the run failed at start, or `pcsm resume --from-failure` if it failed during replication. |
+| A source rename moved a collection into the namespace filter (`failDbs`, `failColls`) | A resume replays the same rename and fails again, so this needs a new run. Stop every {{pcsm.short}} instance, run `pcsm reset`, clean up the target, and run `pcsm start`. |
 
 ## Recover PCSM during real-time replication
 
@@ -101,6 +108,7 @@ The `pcsm` process is active but the replication may fail due to a temporary con
            "error": "change replication: bulk write: server selection error: context deadline exceeded, current topology: { Type: ReplicaSetNoPrimary, Servers: [{ Addr: sandra-xps15:28017, Type:          Unknown, Last error: dial tcp 127.0.1.1:28017: connect: connection refused }, ] }",
            "state": "failed",
            "info": "Failed",
+           "nsCollisionResolution": "failDbs",
            "eventsProcessed": 2301,
            "lastReplicatedOpTime": "1748889570.1",
            "initialSync": {
@@ -132,6 +140,7 @@ The `pcsm` process is active but the replication may fail due to a temporary con
           "ok": true,
           "state": "running",
           "info": "Replicating Changes",
+          "nsCollisionResolution": "failDbs",
           "lagTime": 140,
           "eventsProcessed": 2301,
           "lastReplicatedOpTime": "1748889570.1",

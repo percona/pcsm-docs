@@ -26,7 +26,7 @@ Starts the replication process.
 |-----------|------|----------|-------------|
 | `includeNamespaces` | string[] | No | List of namespaces to include in replication (for example, ["db.*", "db.collection"]) |
 | `excludeNamespaces` | string[] | No | List of namespaces to exclude from replication |
-| `nsCollisionResolution` | string | No | Controls target namespace handling. Values: `failDbs` (default), `failColls`, `dropDbs`, or `dropColls`. Values are case-sensitive. Empty or omitted values select `failDbs`. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). |
+| `nsCollisionResolution` | string | No | What {{pcsm.short}} does when a target database or collection the run is about to write to already exists: `failDbs` (default), `failColls`, `dropDbs`, or `dropColls`. Values are case-sensitive. The `/resume` endpoint ignores this field. Available starting with version 1.2.0. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). |
 | `cloneSkipPresplit` | boolean | No | Set to `true` to skip pre-splitting collections on the sharded target. {{pcsm.short}} still shards each collection with the source shard key. If you omit this field, {{pcsm.short}} uses the value from its startup configuration, which defaults to `false`. Available starting with version 1.1.0. See [Skip pre-splitting](sharding.md#skip-pre-splitting). |
 | `targetWriteConcern` | string | No | The write concern for data writes on the target during the initial clone and replication. Set it to `"majority"` or a positive integer from `"1"` to `"2147483647"`, passed as a string. {{pcsm.short}} rejects `"0"` and custom named write concerns. If you omit this field, {{pcsm.short}} uses `"majority"`. The `/resume` endpoint ignores this field. Available starting with version 1.1.0. See [Configure target write concern](install/usage.md#configure-target-write-concern) for usage and rollback risks. |
 | `replNumWorkers` | int | No | Controls how many concurrent replication worker goroutines PCSM uses to apply DML (insert/update/replace/delete) events to the target cluster.|
@@ -64,7 +64,7 @@ curl -X POST "http://localhost:2242/start" \
 
 - `ok`: Boolean indicating if the operation was successful.
 - `error` (optional): Error message if the operation failed.
-- A successful response does not confirm that the initial clone passed collision checks. Check `/status` for the run state and error.
+- `ok: true` means the run was accepted, not that it passed the collision checks. Those run as the initial clone begins, so check [`/status`](#get-status) for the run state and error.
 - In HA deployments, this endpoint returns HTTP `409` with `error: "not_active"` when the request reaches a standby instance. See [HA responses](#ha-responses) for the optional `me`, `role`, and `group` fields that can also appear in this response.
 
 Example:
@@ -173,7 +173,7 @@ The following are response fields:
 |-------|------|-------------|
 | `ok` | boolean | Operation success status |
 | `state` | string | Current replication state |
-| `nsCollisionResolution` | string | Saved collision resolution. Present after a run starts. |
+| `nsCollisionResolution` | string | Collision resolution saved with the run. Present once a run exists. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). |
 | `info` | string | Additional information about the current state|
 | `error`| string | (optional): The error message if the operation failed.
 | `lagTimeSeconds` | number | Current lag time in logical seconds between source and target clusters. |

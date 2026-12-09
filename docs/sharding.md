@@ -12,10 +12,6 @@ For a sharded source, {{pcsm.short}} connects to `mongos` instead of connecting 
 
 The primary shard assignment can also differ between the source and target clusters.
 
-## Understand target database drops
-
-With `failDbs` or `dropDbs`, PCSM applies source `dropDatabase` events as full target database drops after the initial clone. A full drop removes all target collections and ignores namespace filters. On a sharded target, the drop also removes the primary shard assignment. The drop removes `system.views`, `system.profile`, and zone ranges. See [source database drops](install/usage.md#understand-source-database-drops).
-
 ## Prerequisites
 
 * If the target is a sharded MongoDB deployment, {{pcsm.full_name}} version 0.7.0 or later.
@@ -59,6 +55,10 @@ By default, for collections that use ranged sharding, {{pcsm.short}} pre-splits 
 ### If the pre-split fails
 
 If {{pcsm.short}} cannot prepare the chunk layout for a collection, it logs a warning such as `Pre-split of "<database>.<collection>" failed, keeping the native chunk layout` and continues the clone. The collection keeps the layout it has on the target at that point, which can be partially split. The target balancer can redistribute data according to its configuration and balancing thresholds. The initial sync doesn't fail because of it.
+
+### Target database drops
+
+With the `failDbs` or `dropDbs` [collision resolution](install/usage.md#choose-a-collision-resolution), a database dropped on the source after the initial clone is dropped on the target as well. On a sharded target, that removes more than the collections. The drop also removes the database's primary shard assignment, its `system.views` and `system.profile` collections, and the zone ranges of its collections. See [Understand source database drops](install/usage.md#understand-source-database-drops).
 
 ## Chunk distribution
 

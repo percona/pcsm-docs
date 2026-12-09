@@ -33,9 +33,11 @@ You need to create users in both source and target clusters. You will use these 
       });
     ```
 
-The target roles in the example grant `listDatabases` and `listCollections`. A custom target role needs both actions. The default `failDbs` resolution and `dropDbs` also require `dropDatabase` on application databases. None of the listed roles grants that action.
+## Grant the `dropDatabase` privilege
 
-Create a custom role for the target user:
+!!! admonition "Version added: 1.2.0"
+
+With the default `failDbs` [collision resolution](usage.md#choose-a-collision-resolution), and with `dropDbs`, {{pcsm.short}} sends `dropDatabase` commands to the target. Both do it when a database is dropped on the source. `dropDbs` also does it to remove an occupied target database. None of the roles above grant `dropDatabase` on application databases, so add it to the target user through a custom role:
 
 ```javascript
 db.getSiblingDB('admin').createRole({
@@ -46,7 +48,11 @@ db.getSiblingDB('admin').createRole({
 db.getSiblingDB('admin').grantRolesToUser('target', ['pcsmDropDatabase']);
 ```
 
-`failDbs` needs `dropDatabase` when PCSM applies a source database drop. `dropDbs` needs the action when PCSM removes an occupied target database. `failColls` and `dropColls` need no additional privilege.
+{{pcsm.short}} doesn't check for this privilege at start. Without it, the run fails with `Unauthorized` when it sends its first `dropDatabase`. See [Recover from a namespace collision](../troubleshooting.md#recover-from-a-namespace-collision) for what to do then.
+
+`failColls` and `dropColls` need no extra privilege.
+
+If you give the target user a custom role instead of the built-in roles above, make sure it allows `listDatabases` and `listCollections`. {{pcsm.short}} lists the target to check for collisions, and the run fails with `Unauthorized` if it can't.
 
 ## Set MongoDB connection string URI
 

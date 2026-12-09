@@ -45,7 +45,7 @@ The workflow for {{pcsm.short}} depends on your MongoDB deployment topology. Sel
 
     You run a MongoDB Atlas 8.0 deployed as a replica set. You need to migrate to the latest 8.0 release of Percona Server for MongoDB, which also supports replica sets. You have a strict requirement to migrate with near-zero downtime; therefore, using logical backups with [Percona Backup for MongoDB :octicons-link-external-16:](https://docs.percona.com/percona-backup-mongodb/features/logical.html) is not an option.
 
-    Use {{pcsm.full_name}} for this migration. MongoDB Atlas is your source. A Percona Server for MongoDB replica set is your target. The selected collision resolution controls target data handling. Read [Choose a collision resolution](install/usage.md#choose-a-collision-resolution) before you start. Run {{pcsm.short}} on a dedicated host near the target to reduce network latency.
+    A solution is to use {{pcsm.full_name}}. MongoDB Atlas is your source and a Percona Server for MongoDB replica set is your target. During startup, {{pcsm.short}} checks the target for existing data. By default, the run stops if a target database it is about to write to already exists. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). Because this process can generate substantial network traffic and put additional load on the source and target, run {{pcsm.short}} on a dedicated host located as close to the target as possible to minimize latency.
 
     ### Workflow steps
 
@@ -57,28 +57,28 @@ The workflow for {{pcsm.short}} depends on your MongoDB deployment topology. Sel
     2. **Start the replication**
 
         !!! info "Important"
-            Target cleanup depends on the selected collision resolution. Review [collision resolution options](install/usage.md#choose-a-collision-resolution) before you start.
-
-        Call `start` to apply the selected collision resolution. PCSM then begins replication. For each selected collection, PCSM follows these steps:
+            Starting with version 1.2.0, a run stops by default if a target database it is about to write to already exists. Earlier versions dropped and recreated the selected collections. To overwrite existing data, choose a resolution that drops it. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution).
+        
+        Call the `start` command. {{pcsm.short}} checks the target, prepares the target collections and begins the replication process. For each selected collection, {{pcsm.short}} performs the following actions:
         {.power-number}
 
-        1. **Apply collision resolution**
+        1. **Check the target**
 
-            The selected resolution determines whether PCSM fails, drops the target database, or replaces selected target collections.
+            {{pcsm.short}} applies the [collision resolution](install/usage.md#choose-a-collision-resolution). With the default `failDbs`, the run fails if the target database already exists. With `failColls`, it fails only if the collection itself exists. `dropDbs` drops the existing database and `dropColls` drops the existing collection.
 
         2. **Create collection**
 
-            PCSM creates the target collection with options from the source, such as capped settings, collation, and validators.
+            The collection is created on the target with the same options as the source (such as capped settings, collation, validators, and other collection-level options).
 
         3. **Create indexes**
 
-            PCSM creates target indexes from the source collection. For details, see [Index handling](#index-handling).
+            Indexes are created on the target based on those defined on the source collection. For details (for example, unique index handling), see [Index handling](#index-handling).
 
-        4. **Copy data**
+        4. **Initial sync**
 
-            PCSM copies source documents to the target during the initial sync.
+            {{pcsm.short}} copies the documents from the source collection to the target.
 
-        See [Start the replication](install/usage.md#start-the-replication) for details.
+        See [Start the replication](install/usage.md#start-the-replication) for command details.
        
     3. **Real-time replication**: After the initial data sync, {{pcsm.short}} monitors changes in the source and replicates them to the target at runtime. You don't have to stop your source deployment—it operates as usual, accepting client requests. {{pcsm.short}} uses [change streams :octicons-link-external-16:](https://www.mongodb.com/docs/manual/changeStreams/) to track the changes to your data and replicate them to the target.
 
@@ -116,7 +116,7 @@ The workflow for {{pcsm.short}} depends on your MongoDB deployment topology. Sel
     3. **Start the replication**
 
         !!! info "Important"
-            Target cleanup depends on the selected collision resolution. Review [collision resolution options](install/usage.md#choose-a-collision-resolution) before you start.
+            Starting with version 1.2.0, a run stops by default if a target database it is about to write to already exists. Earlier versions dropped and recreated the selected collections. To overwrite existing data, choose a resolution that drops it. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution).
 
         Call the `start` command. You don't have to disable the balancer on the target. During startup, {{pcsm.short}} ensures that sharded collections selected for replication exist on the target with the same shard key as the source, then it starts copying all data from the source to the target. First it does the initial sync by cloning the data and then applying all the changes that happened since the clone start. See [Start the replication](install/usage.md#start-the-replication) for command details.
 

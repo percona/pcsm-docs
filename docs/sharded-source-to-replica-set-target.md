@@ -127,6 +127,7 @@ The commands and API endpoints are the same as for any other topology. See [Perc
           "ok": true,
           "state": "finalized",
           "info": "Finalized",
+          "nsCollisionResolution": "failDbs",
           "lagTimeSeconds": 1,
           "eventsRead": 0,
           "eventsApplied": 0,

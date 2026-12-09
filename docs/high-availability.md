@@ -4,9 +4,7 @@
 
 Percona ClusterSync for MongoDB (PCSM) supports active-standby high availability during replication. Run two or more instances against the same source and target, and one of them takes charge while the rest wait. If the active instance becomes unavailable, another takes over and resumes replication from the last checkpoint.
 
-High availability is always enabled and requires no configuration. One instance runs without failover. Start a second instance with the same source and target to enable failover.
-
-PCSM saves the collision resolution with the run. The active instance reports the saved value through `/status` after a run starts. The value remains in effect after restart or HA takeover.
+High availability is always enabled and requires no configuration. A single instance runs without failover. To enable it, start a second instance with the same source and target.
 
 !!! info "Important"
     High availability applies to the **replication phase after the initial clone completes**.
@@ -52,6 +50,8 @@ If a previous active instance resumes after losing its lease, its checkpoint wri
 When a standby becomes `ACTIVE`, PCSM resumes replication from the last persisted checkpoint. Failover uses the existing recovery mechanism and happens automatically.
 
 Starting with version 1.1.0, HA takeover also keeps the target write concern selected for the run. HA state and checkpoints always use `majority`. However, if you choose a lower write concern for data writes, acknowledged data can roll back after a target primary failover. Read [Configure target write concern](install/usage.md#configure-target-write-concern) before you choose a lower value.
+
+Starting with version 1.2.0, HA takeover also keeps the [collision resolution](install/usage.md#choose-a-collision-resolution) selected for the run. The active instance reports it in `/status`.
 
 The default timings are:
 
@@ -209,7 +209,7 @@ initial clone interrupted by failover and is not resumable; start a new run to r
 
 !!! info "Important"
 
-    To recover, start another synchronization run on the `ACTIVE` instance. PCSM repeats the initial clone. Target data can remain after an interrupted clone. The default `failDbs` resolution stops if that data fills a target database. Clean the target or choose another collision resolution first. PCSM enables checkpoint recovery after the initial clone completes and replication starts.
+    To recover, start a new synchronization run on the `ACTIVE` instance. PCSM starts the initial clone again from the beginning. The interrupted clone leaves its data on the target, and with the default `failDbs` resolution the new run fails when it finds those databases. Clean up the target first, or start with `dropDbs` or `dropColls`. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). Automatic recovery from the last checkpoint becomes available after the initial clone completes and PCSM enters the replication phase.
 
 See the [PCSM HTTP API](api.md) for information about the `/status` endpoint and [Start the replication](install/usage.md#start-the-replication) for information about starting a new synchronization run.
 

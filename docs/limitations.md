@@ -64,15 +64,22 @@ After the source cluster becomes unavailable, finalization cannot guarantee that
 
 For prerequisites and checks, see [Finalize after losing the source cluster](install/usage.md#finalize-after-losing-the-source-cluster).
 
-## Review collection renames during initial sync
+## Collection renames during the initial clone
 
-During clone catch-up, a source rename can leave a collection copy under its earlier name. A subsequent rename that reuses that name can overwrite a target copy. A source rename with `dropTarget` can leave the replaced collection on the target. Check target namespaces before cutover when source applications rename collections during the initial clone.
+If applications rename collections on the source while the initial clone is running, the target can end up with leftovers:
+
+* A copy of a collection can stay on the target under its old name.
+* A later rename that reuses that name can overwrite the copy.
+* A collection that a rename with `dropTarget` replaced on the source can stay on the target.
+
+This applies to every [collision resolution](install/usage.md#choose-a-collision-resolution). If collections were renamed during the clone, compare the collection names on the source and target before cutover.
 
 ## Other
 
 The following limitations apply:
 
-* You cannot resume the clone phase after it fails. Resolve the issue and start a new synchronization run from the beginning.
+* You cannot resume the clone phase after it fails. Resolve the issue and start a new synchronization run from the beginning. The data that the failed clone copied stays on the target, so [choose a collision resolution](install/usage.md#choose-a-collision-resolution) for the new run or clean up the target first.
+* Starting with version 1.2.0, {{pcsm.short}} saves checkpoints around every schema change it replicates, such as a create, drop, rename, or index build. Workloads with frequent `$out`, index builds, or collection creation replicate more slowly.
 * Arbitrary database upgrades during a sync are not supported. For supported staged upgrades from lower to higher MongoDB major versions, follow the cross-version replication procedure.
 * Reverse synchronization, from the target cluster back to the source, is not supported.
 * External authentication through Kerberos, LDAP, and AWS IAM is not supported.
