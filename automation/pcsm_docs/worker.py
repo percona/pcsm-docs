@@ -1757,7 +1757,7 @@ def implementation_doc_excerpt(markdown, topic):
 
 
 def release_readme_revision(repo, release):
-    """Return the published PCSM release branch SHA when GitHub exposes one."""
+    """Return the PCSM release branch SHA when GitHub exposes one."""
     if repo != SOURCE_REPO or not release:
         return None, False
     token = os.environ.get('PCSM_SOURCE_TOKEN', '')
