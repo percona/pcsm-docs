@@ -47,9 +47,9 @@ release compatibility, status fields, finalization, logs, failure handling, and 
 Follow relevant Markdown linked from implementation documentation when available. If a required source
 section is missing or truncated, withhold only claims that depend on that section and ask a focused question.
 Use complete source evidence to repair draft coverage even when an open PR or a main-branch-only merge does
-not prove release inclusion. Do not add release-availability claims from that evidence. Flag release inclusion
-in one concise PR question, then retain supported feature content for manual and developer review.
-Cite the ticket URL with a description section or comment ID when it supports a claim. Ask no more than five concise, non-duplicate clarification questions. Keep uncertainty questions specific to the missing evidence.
+not prove release inclusion. Do not add release-availability claims from that evidence. Ask about release inclusion
+when it changes the release-specific draft, then retain supported feature content for manual and developer review.
+Cite the ticket URL with a description section or comment ID when it supports a claim. Ask only concise questions whose answers could change a documented fact, command, prerequisite, limitation, warning, release inclusion, or cross-reference. Do not ask for unrelated status, general approval, or source inventory without a possible documentation effect. Do not limit the number of relevant questions. Unanswered questions never block the draft: retain supported edits and omit only affected unsupported claims.
 Do not copy private ticket details into public documentation or the PR description.
 Do not infer shipped status from a Fix version. Do not invent commands, defaults, limits or examples.
 Use only behavior claims supported by supplied evidence. Do not claim release availability without

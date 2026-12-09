@@ -64,13 +64,12 @@ MAX_IMPLEMENTATION_DOC_TOTAL_CHARS = 44_000
 MAX_IMPLEMENTATION_DOC_REQUESTS = 12
 MAX_IMPLEMENTATION_DOC_SECONDS = 60
 COVERAGE_REVIEW_QUESTION = (
-    'Please compare the CLI, API, and usage pages with the linked implementation evidence.'
+    'The worker could not verify the CLI, API, or usage coverage. Which source-backed behavior does this draft omit?'
 )
 RESEARCH_BATCH_CHARS = 100_000
 BUDGET_REVIEW_QUESTION = (
-    'Some source findings did not fit the drafting context. Please check the source map for omitted behavior.'
+    'Some implementation findings did not fit the draft context. Do any change behavior documented on these pages?'
 )
-MAX_CLARIFICATION_QUESTIONS = 5
 TARGETS = {'10045': 'In QA', '10043': 'In Doc'}
 BOARD_ID = 141
 PUBLIC_SOURCE_REPOSITORIES = {}
@@ -1370,48 +1369,48 @@ def collect_sources(info, tolerate_source_changes=False):
                 pass
             elif development_count is None:
                 add_development_pr_gap(
-                    'Jira lists implementation PRs, but the worker could not verify the full list. Please identify missing PRs.')
+                    'Jira lists implementation PRs, but the worker could not verify the full list. Please identify any missing PR that changes behavior in this draft.')
             else:
                 add_development_pr_gap(
                     f'Jira lists {development_count} implementation PRs, but the worker resolved {resolved_pr_count}. '
-                    'Please identify missing or unrelated PRs.')
+                    'Please identify any missing PR that changes behavior in this draft.')
         elif development_reports_prs and development_count is None:
             add_development_pr_gap(
-                f'The Jira PR count is unavailable. The worker resolved {resolved_pr_count} PRs. Please confirm the full list.')
+                f'The Jira PR count is unavailable. The worker resolved {resolved_pr_count} PRs. Please identify any missing PR that changes this draft.')
         elif (development_reports_prs and expected_implementation_pr_count is not None
               and resolved_pr_count != expected_implementation_pr_count):
             add_development_pr_gap(
                 f'Jira lists {development_count} PRs, including {excluded_documentation_pr_count} docs PRs. '
-                f'The worker resolved {resolved_pr_count} source PRs. Please identify missing or unrelated PRs.')
+                f'The worker resolved {resolved_pr_count} source PRs. Please identify any missing PR that changes this draft.')
         if unsupported_source_count:
             add_development_pr_gap(
-                f'{unsupported_source_count} linked PRs are outside supported source organizations. Please provide public source links.')
+                f'{unsupported_source_count} linked PR sources could not be reviewed. Please provide approved public evidence if they change behavior in this draft.')
         if private_refs:
             add_development_pr_gap(
-                'The worker could not verify access to some linked PRs. Please provide public links or approved source evidence.')
+                'The worker could not verify some linked PR sources. Please provide approved public evidence if they change behavior in this draft.')
         if not development_commit_lookup_complete:
             add_development_pr_gap(
-                'The worker could not verify the full Jira commit list. Please identify missing source commits.')
+                'The worker could not verify the full Jira commit list. Please identify any missing commit that changes behavior in this draft.')
         if development_commit_details_gaps:
             public_commit_gaps = [item for item in development_commit_details_gaps if item.get('url')]
             hidden_commit_gap_count = len(development_commit_details_gaps) - len(public_commit_gaps)
             if public_commit_gaps:
                 add_development_pr_gap(
                     f'The worker could not retrieve complete patches for {len(public_commit_gaps)} public commits. '
-                    'Please identify any user-facing changes.')
+                    'Please provide patches if those commits change behavior in this draft.')
             if hidden_commit_gap_count:
                 add_development_pr_gap(
-                    f'{hidden_commit_gap_count} linked commit sources could not be verified public. Please provide public source evidence.')
+                    f'{hidden_commit_gap_count} linked commit sources could not be verified. Please provide approved public evidence if they change behavior in this draft.')
     elif unsupported_source_count:
         add_development_pr_gap(
-            f'{unsupported_source_count} linked PRs are outside supported source organizations. Please provide public source links.')
+            f'{unsupported_source_count} linked PR sources could not be reviewed. Please provide approved public evidence if they change behavior in this draft.')
     if private_refs:
         add_development_pr_gap(
-            'The worker could not verify access to some linked PRs. Please provide public links or approved source evidence.')
+            'The worker could not verify some linked PR sources. Please provide approved public evidence if they change behavior in this draft.')
     if unavailable_source_prs:
         add_development_pr_gap(
             f'The worker could not retrieve full details for {len(unavailable_source_prs)} linked PRs. '
-            'Please review those source changes.')
+            'Please provide public evidence for any change that affects this draft.')
 
     fields = info['issue']['fields']
     ticket = {'key': key, 'url': SITE + '/browse/' + key,
@@ -1464,8 +1463,7 @@ SCHEMA = {'type': 'object', 'additionalProperties': False,
           'required': ['blocker', 'summary', 'edits', 'claims', 'clarifications'],
           'properties': {
               'blocker': {'type': 'string'}, 'summary': {'type': 'string'},
-              'clarifications': {'type': 'array', 'maxItems': MAX_CLARIFICATION_QUESTIONS,
-                                 'items': {'type': 'string'}},
+              'clarifications': {'type': 'array', 'items': {'type': 'string'}},
               'edits': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
                   'required': ['path', 'old', 'new'], 'properties': {k: {'type': 'string'} for k in ['path', 'old', 'new']}}},
               'claims': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
@@ -1520,10 +1518,10 @@ def apply_edits(files, proposal, allowed_sources):
     if blocker.strip():
         raise Blocked('No safe, useful documentation change could be drafted from verified evidence.')
     clarifications = proposal.get('clarifications', [])
-    if (not isinstance(clarifications, list) or len(clarifications) > MAX_CLARIFICATION_QUESTIONS
+    if (not isinstance(clarifications, list)
             or any(not isinstance(q, str) or not q.strip() or len(q) > 1000 or '\n' in q
                    for q in clarifications)):
-        raise Blocked('Clarification questions are empty, invalid, or exceed the safe limit.')
+        raise Blocked('Clarification questions are invalid or exceed the per-question limit.')
     if not 1 <= len(proposal.get('edits', [])) <= 10 or not proposal.get('claims'):
         raise Blocked('Draft requires 1–10 exact edits and a claim-to-source map.')
     output = dict(files)
@@ -1971,7 +1969,7 @@ def prepare_proposal(proposal):
     if proposal.get('blocker') and proposal.get('edits'):
         result = dict(proposal)
         questions = list(result.get('clarifications', []))
-        question = ('Please confirm the unresolved implementation behavior before publication.')
+        question = ('What unresolved implementation behavior would change these documentation edits?')
         if not questions:
             questions.append(question)
         result['clarifications'] = list(dict.fromkeys(questions))
@@ -1986,21 +1984,28 @@ def implementation_doc_reference_complete(item):
     return item.get('coverage_complete', True)
 
 
-def source_release_questions(evidence):
-    """Flag release inclusion separately from complete behavior evidence in a draft."""
+def source_release_questions(evidence, proposal):
+    """Ask about release inclusion only for sources used by documented claims."""
     release = evidence.get('release')
     if not release:
         return []
+    cited_sources = {claim.get('source') for claim in proposal.get('claims', [])}
+    cited_prs = {(item.get('pr') or {}).get('html_url')
+                 for item in evidence.get('implementation_prs', [])
+                 if (item.get('pr') or {}).get('html_url') in cited_sources}
+    cited_prs.update(item.get('pr_url') for item in evidence.get('implementation_docs', [])
+                      if item.get('url') in cited_sources and item.get('pr_url'))
     sources = []
     for item in evidence.get('implementation_prs', []):
         pr = item.get('pr') or {}
-        if (item.get('research_findings')
+        if (pr.get('html_url') in cited_prs and item.get('research_findings')
                 and source_release_applicability(pr, release) != 'verified_for_release'):
             number = pr.get('number')
             if isinstance(number, int) and number > 0:
                 sources.append(f'PR #{number}')
     for item in evidence.get('development_commits', []):
-        if (item.get('details_available') and item.get('research_findings')
+        if (item.get('url') in cited_sources and item.get('details_available')
+                and item.get('research_findings')
                 and not item.get('represented_by_prs')
                 and item.get('release_applicability') != 'verified_for_release'):
             sha = str(item.get('sha') or '')
@@ -2015,7 +2020,7 @@ def source_release_questions(evidence):
         source_label = 'the changes from ' + sources[0]
     else:
         source_label = 'the changes from ' + ', '.join(sources[:-1]) + ' and ' + sources[-1]
-    return [f'Does PCSM {release} include {source_label}? Confirm against its release tag or branch.']
+    return [f'Does PCSM {release} include the documented behavior from {source_label}? Confirm against its release tag or branch.']
 
 
 def implementation_doc_claim_locators(references):
@@ -2033,7 +2038,7 @@ def implementation_doc_claim_locators(references):
 
 
 def merge_worker_clarifications(proposal, required=()):
-    """Keep priority evidence questions and remove duplicate PR questions."""
+    """Keep draft-relevant questions and remove duplicates without limiting the list."""
     current = proposal.get('clarifications', [])
     if not isinstance(current, list):
         current = []
@@ -2050,8 +2055,6 @@ def merge_worker_clarifications(proposal, required=()):
         if key and key not in seen:
             normalized.append(question)
             seen.add(key)
-        if len(normalized) == MAX_CLARIFICATION_QUESTIONS:
-            break
     proposal['clarifications'] = normalized
     return proposal
 
@@ -2240,11 +2243,11 @@ def coverage_gaps(files, evidence, proposal, sources, scope=''):
         'rename. Apply MongoDB rename restrictions only to a replayed collection-rename operation that implementation '
         'evidence confirms. Use complete, public source evidence to repair supported behavior gaps, even when release '
         'inclusion is not verified. Do not add release-availability claims from an open PR, a main-only merge, or a Fix Version. '
-        'Flag uncertain release inclusion in one concise question. Omit only behavior claims that lack complete evidence or '
+        'Flag uncertain release inclusion when it affects the release-specific documentation. Omit only behavior claims that lack complete evidence or '
         'conflict across sources. Do not leave other supported feature coverage out of the draft. '
         'Read the pages together and accept a precise cross-reference. '
         'Do not require identical detail on every page. Do not claim a feature shipped based on a planned release. '
-        'For each gap provide the existing docs path, exact source URL, an exact quote from that source, and a concise '
+        'Ask a clarification only when its answer can change a documented fact, command, prerequisite, limitation, warning, release inclusion, or cross-reference. Do not ask for unrelated status, general approval, or source inventory without a possible documentation effect. For each gap provide the existing docs path, exact source URL, an exact quote from that source, and a concise '
         'description of the defect without private ticket details. Return an empty list if there are no supported gaps. '
         + scope)
     result = model_response(payload, instruction, schema=COVERAGE_SCHEMA, max_output_tokens=3_000)
@@ -2345,7 +2348,7 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
         job_summary('Source documentation excerpts were incomplete; the PR will flag the missing evidence.')
     if needs_review:
         merge_worker_clarifications(reviewed, [COVERAGE_REVIEW_QUESTION])
-    merge_worker_clarifications(reviewed, source_release_questions(evidence))
+    merge_worker_clarifications(reviewed, source_release_questions(evidence, reviewed))
     return reviewed
 
 
@@ -2406,8 +2409,7 @@ def draft_and_build(info, evidence, root):
     reviewed = validated_model_response(
         files, {'sources': evidence, 'proposal': proposal}, sources,
         'Pass 2: revise the draft and perform final cleanup. Check each claim against complete source evidence. '
-        'Do not call a feature available or shipped when release inclusion is unverified. Add one concise '
-        'question about release inclusion, then retain all source-supported feature behavior for human review. '
+        'Do not call a feature available or shipped when release inclusion is unverified. Ask about release inclusion only when it changes this release-specific draft. Retain all source-supported feature behavior for human review. '
         'Keep unsupported claims out of the documentation. Preserve and '
         'add specific clarification questions for unresolved evidence. Do not return a blocker '
         'solely because SME review is needed; return a blocker only if no safe, useful edit remains.',
@@ -2763,7 +2765,7 @@ def acquire_ticket_lock(info, state, lock):
 
 def add_source_change_question(proposal):
     question = ('An implementation PR changed while this draft was being prepared. '
-                'Please verify every documented behavior against the latest linked implementation PRs before publication.')
+                'Do its new changes alter documented behavior?')
     merge_worker_clarifications(proposal, [question])
 
 
