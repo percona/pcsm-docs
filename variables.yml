@@ -2,9 +2,10 @@
 # See also mkdocs.yml plugins.with-pdf.cover_subtitle and output_path
 
 year: '2026'
+release: '1.1.0'
+
 versions:
-   v1_1_1: &v1_1_1 '1.1.1'
-release: *v1_1_1
+   v1_1_1: '1.1.1'
 
 date:
    v1_1_1: '2026-12-10'
