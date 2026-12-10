@@ -43,6 +43,10 @@ and the target release branch's `CONTRIBUTING.md`, `.vale.ini`, and `.github/sty
 rules are supplied directly and are checked by Vale before PR creation. The separate
 `revision-style.txt` applies the user's Minimal Styling Rule only in Pass 2, and only to edited or
 added documentation text. Pass 1 and unchanged text do not receive those strict rules.
+The prompt's draft completeness and preservation checks require the model to act on each page that the
+ticket's documentation notes name, correct statements of earlier behavior, keep accurate existing
+text, and cover privileges, delayed failures, status fields, warnings, and recovery when sources
+support them. The PR summary lists ticket-named pages left unchanged and statements removed.
 The PR description and outcome comment list focused questions under “Needs SME input before
 publication.” Evidence gaps do not bypass exact-edit, source, Vale, or strict-build validation.
 Bot summaries such as Qodo are not treated as technical evidence; humans resolve open questions.
