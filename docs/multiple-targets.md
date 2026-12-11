@@ -25,8 +25,8 @@ Every instance runs the full replication workflow on its own: clone, replication
 
 Map out which instance owns which namespaces and which target before you start. You need that mapping again for every command you run, and it is the only record of which instance owns which data.
 
-!!! warning "Starting replication overwrites target collections"
-    `pcsm start` drops and recreates the collections that match your filter on the target, discarding any data already in them. Collections outside the filter stay as they are. Review each filter first, since a mistyped pattern affects only the target and leaves no trace on the source.
+!!! warning "Check target data before you start"
+    Starting with version 1.2.0, a run fails by default if a target database it needs to write to already exists. Earlier versions dropped and recreated the collections that match your filter. Review each filter and the [collision resolution](install/usage.md#choose-a-collision-resolution) before you start, because `dropDbs` also deletes collections outside the filter.
 
 The examples below use target clusters with no pre-existing application namespaces. They replicate `db_0` to the first target and `db_1` to the second. Select the tab that matches your deployment.
 
@@ -98,7 +98,7 @@ The examples below use target clusters with no pre-existing application namespac
         The command returns while the PCSM server continues creating the remaining indexes on the target. Use `pcsm status` to monitor the server and confirm when finalization is complete.
 
         !!! warning "Finalization cannot be undone"
-            You cannot resume an instance after you finalize it. Running `start` again begins a fresh initial sync and overwrites the target collections a second time. For a migration cutover, stop application writes to the namespaces the instance owns, wait for `lagTimeSeconds` to reach `0`, and finalize only then. Instances you are not cutting over yet keep replicating and are unaffected.
+            You cannot resume an instance after you finalize it. Running `start` again begins a fresh initial sync. The target still holds the data from the first run, so with the default resolution the new run fails. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution) for your options. For a migration cutover, stop application writes to the namespaces the instance owns, wait for `lagTimeSeconds` to reach `0`, and finalize only then. Instances you are not cutting over yet keep replicating and are unaffected.
 
     7. For each instance, run `pcsm status` until its server reports `state` as `finalized` and `finalization.completed` as `true`. 
     
@@ -116,6 +116,7 @@ The examples below use target clusters with no pre-existing application namespac
                 "ok": true,
                 "state": "finalized",
                 "info": "Finalized",
+                "nsCollisionResolution": "failDbs",
                 "lagTimeSeconds": 0,
                 "eventsRead": 0,
                 "eventsApplied": 0,
@@ -269,7 +270,7 @@ The examples below use target clusters with no pre-existing application namespac
 
 
         !!! warning "Finalization cannot be undone"
-            You cannot resume an instance after you finalize it. Running `start` again begins a fresh initial sync and overwrites the target collections a second time. For a migration cutover, stop application writes to the namespaces the instance owns, wait for `lagTimeSeconds` to reach `0`, and finalize only then.
+            You cannot resume an instance after you finalize it. Running `start` again begins a fresh initial sync. The target still holds the data from the first run, so with the default resolution the new run fails. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution) for your options. For a migration cutover, stop application writes to the namespaces the instance owns, wait for `lagTimeSeconds` to reach `0`, and finalize only then.
 
     7. For each instance, run `pcsm status` until the server reports both `state: finalized` and `finalization.completed: true`. 
     
@@ -286,6 +287,7 @@ The examples below use target clusters with no pre-existing application namespac
                 "ok": true,
                 "state": "finalized",
                 "info": "Finalized",
+                "nsCollisionResolution": "failDbs",
                 "lagTimeSeconds": 0,
                 "eventsRead": 6,
                 "eventsApplied": 5,
