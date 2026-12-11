@@ -33,11 +33,15 @@ You need to create users in both source and target clusters. You will use these 
       });
     ```
 
+    Starting with version 1.2.0, the target user also needs the `dropDatabase` privilege for the default collision resolution. See [Grant the `dropDatabase` privilege](#grant-the-dropdatabase-privilege).
+
 ## Grant the `dropDatabase` privilege
 
 !!! admonition "Version added: 1.2.0"
 
-With the default `failDbs` [collision resolution](usage.md#choose-a-collision-resolution), and with `dropDbs`, {{pcsm.short}} sends `dropDatabase` commands to the target. Both do it when a database is dropped on the source. `dropDbs` also does it to remove an occupied target database. None of the roles above grant `dropDatabase` on application databases, so add it to the target user through a custom role:
+With the `failDbs` (default) and `dropDbs` [collision resolutions](usage.md#choose-a-collision-resolution), {{pcsm.short}} sends [`dropDatabase` :octicons-link-external-16:](https://www.mongodb.com/docs/manual/reference/command/dropDatabase/){:target="_blank"} commands to the target. Both do so when a database is dropped on the source, and `dropDbs` also does so to remove an occupied target database.
+
+None of the roles from the previous step grants `dropDatabase` on application databases. Create a [custom role :octicons-link-external-16:](https://www.mongodb.com/docs/manual/core/security-user-defined-roles/){:target="_blank"} and grant it to the target user:
 
 ```javascript
 db.getSiblingDB('admin').createRole({
@@ -48,11 +52,13 @@ db.getSiblingDB('admin').createRole({
 db.getSiblingDB('admin').grantRolesToUser('target', ['pcsmDropDatabase']);
 ```
 
-{{pcsm.short}} doesn't check for this privilege at start. Without it, the run fails with `Unauthorized` when it sends its first `dropDatabase`. See [Recover from a namespace collision](../troubleshooting.md#recover-from-a-namespace-collision) for what to do then.
-
 `failColls` and `dropColls` need no extra privilege.
 
-If you give the target user a custom role instead of the built-in roles above, make sure it allows `listDatabases` and `listCollections`. {{pcsm.short}} lists the target to check for collisions, and the run fails with `Unauthorized` if it can't.
+!!! note
+    {{pcsm.short}} doesn't check for this privilege at start. Without it, the run fails with `Unauthorized` when it sends its first `dropDatabase`, which can be long after the start. See [Recover from a namespace collision](../troubleshooting.md#recover-from-a-namespace-collision) for the fix.
+
+!!! note "If you use a custom role for the target user"
+    If you give the target user a custom role instead of the built-in roles from the previous step, make sure it allows `listDatabases` and `listCollections`. {{pcsm.short}} lists the target to check for collisions, and the run fails with `Unauthorized` if it can't.
 
 ## Set MongoDB connection string URI
 

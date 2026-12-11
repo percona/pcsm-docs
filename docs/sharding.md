@@ -58,7 +58,9 @@ If {{pcsm.short}} cannot prepare the chunk layout for a collection, it logs a wa
 
 ### Target database drops
 
-With the `failDbs` or `dropDbs` [collision resolution](install/usage.md#choose-a-collision-resolution), a database dropped on the source after the initial clone is dropped on the target as well. On a sharded target, that removes more than the collections. The drop also removes the database's primary shard assignment, its `system.views` and `system.profile` collections, and the zone ranges of its collections. See [Understand source database drops](install/usage.md#understand-source-database-drops).
+!!! admonition "Version added: 1.2.0"
+
+With the `failDbs` or `dropDbs` [collision resolution](install/usage.md#choose-a-collision-resolution), {{pcsm.short}} drops a target database when that database is dropped on the source after the initial clone. On a sharded target, the drop removes more than the collections. It also removes the database's [primary shard :octicons-link-external-16:](https://www.mongodb.com/docs/manual/core/sharded-cluster-shards/#primary-shard){:target="_blank"} assignment, its `system.views` and `system.profile` collections, and the [zone :octicons-link-external-16:](https://www.mongodb.com/docs/manual/core/zone-sharding/){:target="_blank"} ranges of its collections. For how each resolution handles the drop, see [Source database drops](install/usage.md#source-database-drops).
 
 ## Chunk distribution
 

@@ -45,7 +45,7 @@ The workflow for {{pcsm.short}} depends on your MongoDB deployment topology. Sel
 
     You run a MongoDB Atlas 8.0 deployed as a replica set. You need to migrate to the latest 8.0 release of Percona Server for MongoDB, which also supports replica sets. You have a strict requirement to migrate with near-zero downtime; therefore, using logical backups with [Percona Backup for MongoDB :octicons-link-external-16:](https://docs.percona.com/percona-backup-mongodb/features/logical.html) is not an option.
 
-    A solution is to use {{pcsm.full_name}}. MongoDB Atlas is your source and a Percona Server for MongoDB replica set is your target. During startup, {{pcsm.short}} checks the target for existing data. By default, the run stops if a target database it is about to write to already exists. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). Because this process can generate substantial network traffic and put additional load on the source and target, run {{pcsm.short}} on a dedicated host located as close to the target as possible to minimize latency.
+    A solution is to use {{pcsm.full_name}}. MongoDB Atlas is your source and a Percona Server for MongoDB replica set is your target. During startup, {{pcsm.short}} checks the target for existing data. By default, the run fails if a target database it needs to write to already exists. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). Because replication can generate substantial network traffic and put additional load on the source and target, run {{pcsm.short}} on a dedicated host located as close to the target as possible to minimize latency.
 
     ### Workflow steps
 
@@ -57,18 +57,18 @@ The workflow for {{pcsm.short}} depends on your MongoDB deployment topology. Sel
     2. **Start the replication**
 
         !!! info "Important"
-            Starting with version 1.2.0, a run stops by default if a target database it is about to write to already exists. Earlier versions dropped and recreated the selected collections. To overwrite existing data, choose a resolution that drops it. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution).
+            Starting with version 1.2.0, a run fails by default if a target database it needs to write to already exists. Earlier versions dropped and recreated the selected collections. To overwrite existing data, choose a resolution that drops it. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution).
         
-        Call the `start` command. {{pcsm.short}} checks the target, prepares the target collections and begins the replication process. For each selected collection, {{pcsm.short}} performs the following actions:
+        Call the `start` command. {{pcsm.short}} checks the target, prepares the target collections, and begins the replication process in the following order:
         {.power-number}
 
         1. **Check the target**
 
-            {{pcsm.short}} applies the [collision resolution](install/usage.md#choose-a-collision-resolution). With the default `failDbs`, the run fails if the target database already exists. With `failColls`, it fails only if the collection itself exists. `dropDbs` drops the existing database and `dropColls` drops the existing collection.
+            {{pcsm.short}} applies the [collision resolution](install/usage.md#choose-a-collision-resolution). With the default `failDbs`, the run fails if a target database it needs already exists. With `failColls`, it fails only if one of the selected collections exists. `dropDbs` drops the existing database, and `dropColls` drops each existing collection.
 
-        2. **Create collection**
+        2. **Create collections**
 
-            The collection is created on the target with the same options as the source (such as capped settings, collation, validators, and other collection-level options).
+            {{pcsm.short}} creates each selected collection on the target with the same options as the source (such as capped settings, collation, validators, and other collection-level options).
 
         3. **Create indexes**
 
@@ -116,7 +116,7 @@ The workflow for {{pcsm.short}} depends on your MongoDB deployment topology. Sel
     3. **Start the replication**
 
         !!! info "Important"
-            Starting with version 1.2.0, a run stops by default if a target database it is about to write to already exists. Earlier versions dropped and recreated the selected collections. To overwrite existing data, choose a resolution that drops it. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution).
+            Starting with version 1.2.0, a run fails by default if a target database it needs to write to already exists. Earlier versions dropped and recreated the selected collections. To overwrite existing data, choose a resolution that drops it. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution).
 
         Call the `start` command. You don't have to disable the balancer on the target. During startup, {{pcsm.short}} ensures that sharded collections selected for replication exist on the target with the same shard key as the source, then it starts copying all data from the source to the target. First it does the initial sync by cloning the data and then applying all the changes that happened since the clone start. See [Start the replication](install/usage.md#start-the-replication) for command details.
 

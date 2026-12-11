@@ -27,7 +27,7 @@ A reset removes the stored PCSM replication state. The next synchronization run 
 
 !!! warning "Check target data before the new run"
 
-    The new run starts against a target that already holds your data. If you upgrade to version 1.2.0 or later, the run follows the [collision resolution](install/usage.md#choose-a-collision-resolution), and by default it fails because the target databases exist. If you upgrade to 1.0.0 or 1.1.0, the run drops and recreates the target collections selected for replication. Preserve any data you need before starting the run. Do not run the earlier and newer PCSM versions against the same target cluster at the same time.
+    The new run starts against a target that already holds your data. What happens next depends on the version you upgrade to. In version 1.2.0 or later, the run follows the [collision resolution](install/usage.md#choose-a-collision-resolution) and fails by default because the target databases exist. In versions 1.0.0 and 1.1.0, the run drops and recreates the target collections selected for replication. Preserve any data you need before starting the run. Do not run the earlier and newer PCSM versions against the same target cluster at the same time.
 
 To upgrade:
 {.power-number}
@@ -61,7 +61,7 @@ To upgrade:
     $ pcsm start
     ```
 
-    If you upgraded to version 1.2.0 or later, the default resolution stops this run, because the target still holds the data from before the upgrade. To overwrite the selected collections as earlier versions did, start with `dropColls`:
+    If you upgraded to version 1.2.0 or later, this run fails with the default resolution, because the target still holds the data from before the upgrade. To overwrite the selected collections as earlier versions did, start with `dropColls`:
 
     ```{.bash data-prompt="$"}
     $ pcsm start --ns-collision-resolution=dropColls

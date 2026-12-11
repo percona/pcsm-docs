@@ -4,7 +4,7 @@
 
 Percona ClusterSync for MongoDB (PCSM) supports active-standby high availability during replication. Run two or more instances against the same source and target, and one of them takes charge while the rest wait. If the active instance becomes unavailable, another takes over and resumes replication from the last checkpoint.
 
-High availability is always enabled and requires no configuration. A single instance runs without failover. To enable it, start a second instance with the same source and target.
+High availability is always enabled and requires no configuration. A single instance runs without failover. To get failover, start a second instance with the same source and target.
 
 !!! info "Important"
     High availability applies to the **replication phase after the initial clone completes**.
@@ -209,7 +209,9 @@ initial clone interrupted by failover and is not resumable; start a new run to r
 
 !!! info "Important"
 
-    To recover, start a new synchronization run on the `ACTIVE` instance. PCSM starts the initial clone again from the beginning. The interrupted clone leaves its data on the target, and with the default `failDbs` resolution the new run fails when it finds those databases. Clean up the target first, or start with `dropDbs` or `dropColls`. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). Automatic recovery from the last checkpoint becomes available after the initial clone completes and PCSM enters the replication phase.
+    To recover, start a new synchronization run on the `ACTIVE` instance. PCSM starts the initial clone again from the beginning. Automatic recovery from the last checkpoint becomes available after the initial clone completes and PCSM enters the replication phase.
+
+    The interrupted clone leaves its data on the target. With the default `failDbs` resolution, the new run fails when it finds those databases. Clean up the target first, or start with `dropDbs` or `dropColls`. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution).
 
 See the [PCSM HTTP API](api.md) for information about the `/status` endpoint and [Start the replication](install/usage.md#start-the-replication) for information about starting a new synchronization run.
 
@@ -265,7 +267,7 @@ The response shows which instance handled the request and identifies the current
 
     The `me`, `role`, and `group` fields are included only when the instance observes more than one live member. Applications that consume the PCSM API must therefore treat these fields as optional. The `message` field is always present in a `not_active` response and includes the `host:port` of the active instance when the responding instance knows it.
 
-    A single PCSM instance continues to return API responses in the same format as earlier releases.
+    A single PCSM instance returns API responses without these fields.
 
 See the [PCSM HTTP API](api.md) for endpoint details.
 

@@ -57,20 +57,21 @@ To recover PCSM, do the following:
 
 ## Recover from a namespace collision
 
-A namespace collision stops the run when the target already holds a database or collection that the run is about to write to. `pcsm status` then shows `state: "failed"` and an error like this one:
+A run fails with a namespace collision when the target already holds a database or collection that the run needs to write to. `pcsm status` shows `state: "failed"` and an error like this one:
 
 ```{.text .no-copy}
 start clone: check target databases: namespace collision: target database "db1" already exists
 ```
 
-What you do next depends on the failure:
+What you do next depends on when and why the run failed:
 
 | Failure | What to do |
 |---|---|
 | Collision at start, before the clone copies data | Nothing on the target has changed. Move or drop the data that is in the way, keeping what you need, or pick another [collision resolution](install/usage.md#choose-a-collision-resolution). Then run `pcsm start` again. |
 | Collision during replication | Remove the reported target database (`failDbs`) or collection (`failColls`). Then run `pcsm resume --from-failure`, which replays the failed event. This works as long as the source oplog still covers the run's resume position. |
+| With `failColls`, a collision on an empty collection that the run created right before {{pcsm.short}} crashed | Drop that collection. Then run `pcsm resume --from-failure`. |
 | `Unauthorized` on `dropDatabase` | [Grant the `dropDatabase` privilege](install/authentication.md#grant-the-dropdatabase-privilege). Then run `pcsm start` again if the run failed at start, or `pcsm resume --from-failure` if it failed during replication. |
-| A source rename moved a collection into the namespace filter (`failDbs`, `failColls`) | A resume replays the same rename and fails again, so this needs a new run. Stop every {{pcsm.short}} instance, run `pcsm reset`, clean up the target, and run `pcsm start`. |
+| A source rename moved a collection into the namespace filter (`failDbs`, `failColls`) | A resume replays the same rename and fails again, so you need a new run. Stop every {{pcsm.short}} instance, run [`pcsm reset`](pcsm-commands.md#reset), clean up the target, and run `pcsm start`. |
 
 ## Recover PCSM during real-time replication
 
