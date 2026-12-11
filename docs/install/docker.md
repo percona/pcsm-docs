@@ -209,7 +209,8 @@ Start the {{pcsm.short}} container. You can specify connection strings using env
     docker exec -it pcsm1 pcsm finalize
     ```
 
-    Note that this is a one-time operation. You cannot restart the replication after you finalized it. If you run the `start` command, {{pcsm.short}} starts the replication anew, with the initial sync. Starting with version 1.2.0, this new run fails by default because the target databases already exist. See [Choose a collision resolution](usage.md#choose-a-collision-resolution). 
+    !!! note
+    This is a one-time operation. You cannot restart the replication after you finalized it. If you run the `start` command, {{pcsm.short}} starts the replication anew, with the initial sync. Starting with version 1.2.0, this new run fails by default because the target databases already exist. See [Choose a collision resolution](usage.md#choose-a-collision-resolution). 
 
 ## Next steps
 
