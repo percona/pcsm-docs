@@ -29,6 +29,8 @@
     `${encodeURIComponent(ALGOLIA_CONFIG.indexName)}/query`;
 
   const MAX_HITS = 1000;
+  const HIGHLIGHT_START = '\u0002';
+  const HIGHLIGHT_END = '\u0003';
   const DEBOUNCE_MS = 200;
   const SEARCH_LABEL = ALGOLIA_CONFIG.placeholder.replace(/\.+$/, '');
 
@@ -75,8 +77,9 @@
     const expanded = (query || '')
       .split(/\s+/)
       .map((word) => {
-        const fullName = PRODUCT_ABBREVIATIONS[word.toLowerCase()];
-        if (!fullName) return word;
+        const key = word.toLowerCase();
+        if (!Object.prototype.hasOwnProperty.call(PRODUCT_ABBREVIATIONS, key)) return word;
+        const fullName = PRODUCT_ABBREVIATIONS[key];
         product = fullName;
         return fullName;
       })
@@ -108,10 +111,17 @@
     return 0;
   }
 
+  function titleKey(hit) {
+    const version = versionOf(hit.url);
+    let title = (hit.title || hit.url).trim();
+    if (version && title.endsWith(` ${version}`)) title = title.slice(0, -version.length - 1);
+    return title.toLowerCase();
+  }
+
   function groupVersions(hits) {
     const groups = new Map();
     hits.forEach((hit) => {
-      const key = (hit.title || hit.url).trim().toLowerCase();
+      const key = titleKey(hit);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(hit);
     });
@@ -144,8 +154,8 @@
         attributesToRetrieve: ['title', 'url', 'image'],
         attributesToHighlight: ['title'],
         attributesToSnippet: ['description:30'],
-        highlightPreTag: '<mark>',
-        highlightPostTag: '</mark>',
+        highlightPreTag: HIGHLIGHT_START,
+        highlightPostTag: HIGHLIGHT_END,
       }),
     });
     if (!response.ok) throw new Error(`Algolia returned ${response.status}`);
@@ -158,6 +168,11 @@
         ...results.filter((hit) => productOf(hit.title) !== product),
       ];
     }
+    const queryWords = [...new Set(expanded.toLowerCase().split(/\s+/).filter(Boolean))]
+      .sort((a, b) => b.length - a.length);
+    results.forEach((hit) => {
+      hit.queryWords = queryWords;
+    });
     return { results, total: results.length };
   }
 
@@ -171,6 +186,31 @@
       row.append(link);
     });
     return row;
+  }
+
+  function escapeRegExp(text) {
+    return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function markWords(text, words) {
+    if (!words?.length) return text;
+    const pattern = new RegExp(`(^|[^\\p{L}\\p{N}])(${words.map(escapeRegExp).join('|')})`, 'giu');
+    return text.replace(pattern, `$1${HIGHLIGHT_START}$2${HIGHLIGHT_END}`);
+  }
+
+  function highlighted(value, words) {
+    return value.includes(HIGHLIGHT_START) ? value : markWords(value, words);
+  }
+
+  function appendHighlighted(element, value) {
+    value.split(HIGHLIGHT_START).forEach((part, index) => {
+      const end = part.indexOf(HIGHLIGHT_END);
+      if (index === 0 || end === -1) {
+        element.append(part.replaceAll(HIGHLIGHT_END, ''));
+        return;
+      }
+      element.append(createElement('mark', '', part.slice(0, end)), part.slice(end + 1));
+    });
   }
 
   function renderHit(hit) {
@@ -191,10 +231,10 @@
     }
 
     const title = createElement('div', 'row1');
-    title.innerHTML = hit._highlightResult?.title?.value || hit.title || hit.url;
+    appendHighlighted(title, highlighted(hit._highlightResult?.title?.value || hit.title || hit.url, hit.queryWords));
 
     const description = createElement('div', 'c_desc');
-    description.innerHTML = hit._snippetResult?.description?.value || '';
+    appendHighlighted(description, highlighted(hit._snippetResult?.description?.value || '', hit.queryWords));
 
     const body = createElement('div', 'c_body');
     body.append(title, description);
@@ -260,6 +300,7 @@
     let requestId = 0;
     let debounceTimer = null;
     let activeIndex = -1;
+    let shownQuery = '';
 
     const alwaysOpenQuery = ALGOLIA_CONFIG.alwaysShowFieldOn
       ? window.matchMedia(ALGOLIA_CONFIG.alwaysShowFieldOn)
@@ -296,8 +337,12 @@
       links.forEach((link) => link.classList.remove('is-active'));
       activeIndex = index;
       if (index >= 0 && links[index]) {
+        links[index].id = links[index].id || `search-hit-${index}`;
         links[index].classList.add('is-active');
         links[index].scrollIntoView({ block: 'nearest' });
+        input.setAttribute('aria-activedescendant', links[index].id);
+      } else {
+        input.removeAttribute('aria-activedescendant');
       }
     }
 
@@ -308,7 +353,13 @@
       input.setAttribute('aria-expanded', 'true');
     }
 
+    function cancelPendingSearch() {
+      clearTimeout(debounceTimer);
+      requestId++;
+    }
+
     function closePopup() {
+      cancelPendingSearch();
       popup.classList.remove('open');
       root.classList.remove('popup-open');
       input.setAttribute('aria-expanded', 'false');
@@ -355,6 +406,7 @@
       if (hits.length) hitsContainer.append(renderHitList(hits));
       resultsPanel.scrollTop = 0;
       activeIndex = -1;
+      shownQuery = query;
 
       summary.textContent = `${plural(total)} in ${ALGOLIA_CONFIG.scopeLabel}`;
       seeAll.textContent = `See all ${plural(total)} →`;
@@ -388,9 +440,9 @@
       const query = input.value.trim();
       root.classList.toggle('has-query', input.value !== '');
       clearTimeout(debounceTimer);
+      setActive(-1);
       if (!query) {
         lastQuery = '';
-        requestId++;
         closePopup();
         return;
       }
@@ -403,7 +455,10 @@
 
     input.addEventListener('focus', () => {
       updatePositions();
-      if (input.value.trim() && hitsContainer.childElementCount) openPopup();
+      const query = input.value.trim();
+      if (!query) return;
+      if (query === shownQuery && hitsContainer.childElementCount) openPopup();
+      else runSearch(query);
     });
 
     overlay.addEventListener('click', (event) => {
@@ -450,7 +505,8 @@
       input.value = '';
       root.classList.remove('has-query');
       lastQuery = '';
-      requestId++;
+      shownQuery = '';
+      cancelPendingSearch();
       hitsContainer.replaceChildren();
       if (isAlwaysOpen()) {
         closePopup();
