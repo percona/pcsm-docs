@@ -59,8 +59,8 @@ class ShellExampleValidation(unittest.TestCase):
         path = 'docs/start.md'
         contents = '    ```{.bash data-prompt="$"}\n    $ export PCSM_SOURCE_URI=<source-mongodb-uri>\n    ```\n'
         with self.assertRaisesRegex(w.Blocked, r'docs/start\.md:1'):
-            w.validate_shell_examples({path: ''}, {path: contents})
-        w.validate_shell_examples({path: ''}, {
+            w.validate_examples({path: ''}, {path: contents})
+        w.validate_examples({path: ''}, {
             path: contents.replace('<source-mongodb-uri>', "'<source-mongodb-uri>'")})
 
     def test_unchanged_examples_are_baseline_and_commands_are_never_executed(self):
@@ -69,12 +69,19 @@ class ShellExampleValidation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             marker = Path(directory) / 'executed'
             untrusted = f"~~~sh\ntouch '{marker}'\n~~~\n"
-            w.validate_shell_examples({path: baseline}, {path: baseline + untrusted})
+            w.validate_examples({path: baseline}, {path: baseline + untrusted})
             self.assertFalse(marker.exists())
+
+    def test_invalid_changed_json_is_rejected(self):
+        path = 'docs/api.md'
+        valid = '```json\n{"enabled": true}\n```\n'
+        w.validate_examples({path: ''}, {path: valid})
+        with self.assertRaisesRegex(w.Blocked, r'JSON syntax check failed.*docs/api\.md:1'):
+            w.validate_examples({path: valid}, {path: valid.replace('true', 'TRUE')})
 
     def test_non_shell_fence_does_not_open_a_nested_shell_example(self):
         markdown = "````text\n```bash\nexport URI=<uri>\n```\n````\n"
-        self.assertEqual(list(w.shell_examples(markdown)), [])
+        self.assertEqual(list(w.fenced_examples(markdown)), [])
 
 
 def event():
@@ -457,7 +464,7 @@ class Publication(unittest.TestCase):
         }
         self.saved = {
             **self.created, 'draft': True,
-            'head': {'ref': 'automation/pcsm-461-' + w.digest('1.2.0')[:10] + '-' + w.digest(event()['event_id'])[:10]},
+            'head': {'sha': 'new-commit', 'ref': 'automation/pcsm-461-' + w.digest('1.2.0')[:10] + '-' + w.digest(event()['event_id'])[:10]},
             'base': {'ref': '1.2.0'},
         }
 
@@ -495,6 +502,10 @@ class Publication(unittest.TestCase):
         self.assertEqual(payload['base'], '1.2.0')
         self.assertIn('[Doc] PCSM-461', payload['title'])
         self.assertIn('Claim-to-source map', payload['body'])
+        self.assertIn('First-draft quality scorecard', payload['body'])
+        self.assertIn('/commit/new-commit', payload['body'])
+        self.assertIn('95%', payload['body'])
+        self.assertIn('80%', payload['body'])
         self.assertIn('Confirm behavior for legacy checkpoints.', payload['body'])
         self.assertEqual(self.state.data['pr_url'], self.created['html_url'])
         self.assertEqual(self.state.data['stages']['publication'], 'verified')
