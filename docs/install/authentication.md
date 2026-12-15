@@ -44,7 +44,20 @@ With the `failDbs` (default) and `dropDbs` [collision resolutions](usage.md#choo
 For collision checks and database drops, the target user needs these MongoDB actions:
 
 * `listDatabases` and `listCollections` to check the target for collisions. The roles in the target user example already grant these actions. With custom roles, the run fails with `Unauthorized` if the target user lacks either action.
-* `dropDatabase` on the target application databases that {{pcsm.short}} can drop with `failDbs` or `dropDbs`. The roles in the target user example don't grant this action. For a targeted grant, see [Update the target user's permissions](../upgrade.md#update-the-target-users-permissions).
+* `dropDatabase` on the target application databases that {{pcsm.short}} can drop with `failDbs` or `dropDbs`. The roles in the target user example don't grant this action.
+
+To grant `dropDatabase`, create a [custom role :octicons-link-external-16:](https://www.mongodb.com/docs/manual/core/security-user-defined-roles/){:target="_blank"} and grant it to the target user:
+
+```javascript
+db.getSiblingDB('admin').createRole({
+  role: 'pcsmDropDatabase',
+  privileges: [{ resource: { db: '', collection: '' }, actions: ['dropDatabase'] }],
+  roles: [],
+});
+db.getSiblingDB('admin').grantRolesToUser('target', ['pcsmDropDatabase']);
+```
+
+The empty `db` value grants the action on all application databases. This also covers a database that is created on the source after the run starts.
 
 `failColls` and `dropColls` don't require the `dropDatabase` action.
 

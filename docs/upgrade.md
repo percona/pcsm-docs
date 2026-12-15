@@ -18,21 +18,7 @@ Choose the upgrade procedure for your current Percona ClusterSync for MongoDB (P
 2. Read the [release notes](release-notes.md) for the target version and any versions you skip. Check for changes that require a reset or additional upgrade steps.
 3. Save your PCSM startup parameters and the parameters used to start the synchronization run, including connection settings for both clusters, namespace filters, and any other run options. Reuse these parameters after the upgrade unless the target release requires a change.
 4. Plan an interruption to synchronization. Non-disruptive upgrades are not tested or recommended. Stop all PCSM instances that use the target cluster before replacing them, including standby instances in a high-availability deployment.
-
-### Update the target user's permissions
-
-Before starting a run on PCSM 1.2.0 or later with `failDbs` (the default) or `dropDbs`, check that the target user has the [required `dropDatabase` action](install/authentication.md#grant-the-dropdatabase-privilege). If the user lacks it, grant a [custom role :octicons-link-external-16:](https://www.mongodb.com/docs/manual/core/security-user-defined-roles/){:target="_blank"} scoped to the target application databases the run may need to drop.
-
-```javascript
-db.getSiblingDB('admin').createRole({
-  role: 'pcsmDropDatabase',
-  privileges: [{ resource: { db: 'targetDatabase', collection: '' }, actions: ['dropDatabase'] }],
-  roles: [],
-});
-db.getSiblingDB('admin').grantRolesToUser('target', ['pcsmDropDatabase']);
-```
-
-Replace `targetDatabase` with the target database name and `target` with the existing target username. Add a privilege entry for each database the run may need to drop.
+5. If you upgrade to version 1.2.0 or later, check the target user's privileges. The `failDbs` (default) and `dropDbs` collision resolutions need the `dropDatabase` action on the target, which the roles in the target user example don't grant. Grant it before you start a run. See [Grant the `dropDatabase` privilege](install/authentication.md#grant-the-dropdatabase-privilege).
 
 ## Upgrade from PCSM earlier than 1.0.0
 
