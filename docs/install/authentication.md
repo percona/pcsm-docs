@@ -37,6 +37,8 @@ You need to create users in both source and target clusters. You will use these 
 
 ## Grant the `dropDatabase` privilege
 
+!!! admonition "Version added: 1.2.0"
+
 With the `failDbs` (default) and `dropDbs` [collision resolutions](usage.md#choose-a-collision-resolution), {{pcsm.short}} sends [`dropDatabase` :octicons-link-external-16:](https://www.mongodb.com/docs/manual/reference/command/dropDatabase/){:target="_blank"} commands to the target. Both do so when a database is dropped on the source, and `dropDbs` also does so to remove an occupied target database.
 
 For collision checks and database drops, the target user needs these MongoDB actions:
