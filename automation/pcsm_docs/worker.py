@@ -36,6 +36,7 @@ SOURCE_REFRESH_LIMIT = 2
 LOCK_VERIFY_ATTEMPTS = 5
 LOCK_VERIFY_DELAY_SECONDS = 1
 AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
+SME_QUESTIONS_HEADING = '### Needs SME input before publication'
 IGNORE_EXISTING_PR_LABEL = 'pcsm-docs-ignore-existing'
 WONTFIX_PR_LABEL = 'wontfix'
 UPSTREAM_REFERENCE_PATHS = {
@@ -921,10 +922,8 @@ def notify(state, info, pr, outcome):
             + 'Draft review: human review is required; this automation does not process review feedback.\n\n'
             + 'Jira backlink: ' + state.data['stages'].get('backlink', 'not verified') + '.')
     published_pr = gh('pulls/' + str(pr['number']))
-    clarifications = clarification_questions(published_pr.get('body', ''))
-    if clarifications:
-        body += ('\n\n### Needs SME input before publication\n\n'
-                 + '\n'.join('- ' + question.strip() for question in clarifications))
+    if SME_QUESTIONS_HEADING in (published_pr.get('body') or '').splitlines():
+        body += '\n\nSee **Needs SME input before publication** in the PR description.'
     if outcome == 'blocked':
         body += '\n\nExisting work is preserved. Inspect the workflow run before retrying.'
     if outcome == 'documentation PR already exists':
@@ -970,21 +969,6 @@ def notify(state, info, pr, outcome):
     state.data['comment_url'] = existing['html_url']
     state.save()
     return existing['html_url']
-
-
-def clarification_questions(body):
-    """Read the published SME questions from a verified automation PR body."""
-    heading = '### Needs SME input before publication'
-    if not isinstance(body, str) or heading not in body:
-        return []
-    section = body.split(heading, 1)[1].split('\n### ', 1)[0]
-    questions = []
-    for line in section.splitlines():
-        if line.startswith('- '):
-            question = line[2:].strip()
-            if question and question not in questions:
-                questions.append(question)
-    return questions
 
 
 def validate_patch(file):
@@ -2687,7 +2671,7 @@ def draft_body(info, proposal):
             + '\n\n### Claim-to-source map\n\n| Claim | Source | Locator |\n| --- | --- | --- |\n' + claims)
     clarifications = proposal.get('clarifications', [])
     if clarifications:
-        body += ('\n\n### Needs SME input before publication\n\n'
+        body += (f'\n\n{SME_QUESTIONS_HEADING}\n\n'
                  + '\n'.join('- ' + question.strip() for question in clarifications))
     return body
 

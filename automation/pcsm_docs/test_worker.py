@@ -582,10 +582,17 @@ class Notifications(unittest.TestCase):
         self.assertIn('actions/runs/1234', self.comments[0]['body'])
         self.assertIn('Draft review: human review is required', self.comments[0]['body'])
         self.assertIn('Jira backlink: verified', self.comments[0]['body'])
-        self.assertIn('Confirm checkpoint compatibility.', self.comments[0]['body'])
+        self.assertIn('See **Needs SME input before publication** in the PR description.', self.comments[0]['body'])
+        self.assertNotIn('Confirm checkpoint compatibility.', self.comments[0]['body'])
+        self.assertIn('Confirm checkpoint compatibility.', self.pr['body'])
         self.notification()
         self.assertEqual(len(self.writes), 1)
         self.assertEqual(self.state.data['stages']['notification_comment'], 'verified')
+
+    def test_comment_omits_sme_pointer_when_pr_has_no_questions(self):
+        self.pr['body'] = 'Documentation draft with no open questions.'
+        self.notification()
+        self.assertNotIn('Needs SME input before publication', self.comments[0]['body'])
 
     def test_timeout_after_successful_post_is_reconciled_without_resend(self):
         self.timeout_after_write = True
