@@ -152,6 +152,9 @@ def api(url, token, method='GET', body=None, basic=False, return_headers=False, 
                 payload = response.read(2_000_001)
                 if len(payload) > 2_000_000:
                     raise Blocked('API evidence exceeds safe size; manual review required.')
+                remaining = getattr(response, 'length', None)
+                if remaining is not None and remaining > 0:
+                    raise IncompleteRead(payload, remaining)
                 result = json.loads(payload) if payload else {}
                 return (result, response.headers) if return_headers else result
         except (URLError, OSError, IncompleteRead) as exc:
