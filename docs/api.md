@@ -39,12 +39,12 @@ Starts the replication process.
 Examples:
 
 ```bash
-curl -X POST http://localhost:2242/start -d '{
-    "includeNamespaces": ["dbName.*", "anotherDB.collName1", "anotherDB.collName2"],
-    "excludeNamespaces": ["dbName.collName"],
-    "replWorkerFlushInterval": "1s",
-    "replWorkerBulkQueueSize": 3
-}'
+curl -X POST http://localhost:2242/start \
+  -H "Content-Type: application/json" \
+  --data '{
+    "includeNamespaces": ["db1.collection1", "db2.collection2"],
+    "excludeNamespaces": ["db3.collection3"]
+  }'
 ```
 
 ```bash
@@ -133,9 +133,9 @@ curl -X POST http://localhost:2242/resume
 Resume from failure:
 
 ```bash
-curl -X POST http://localhost:2242/resume -d '{
-  "fromFailure": true
-}'
+curl -X POST http://localhost:2242/resume \
+  -H "Content-Type: application/json" \
+  --data '{"fromFailure": true}'
 ```
 
 #### Response
@@ -175,10 +175,11 @@ The following are response fields:
 | `lagTimeSeconds` | number | Current lag time in logical seconds between source and target clusters. |
 | `eventsRead` | number | Total number of events read from the source |
 | `eventsApplied` | number | Total number of events applied to the target |
-| `lastReplicatedOpTime.ts` | string | The timestamp of the last replicated operation time.  |
-| `lastReplicatedOpTime.isoDate` | date.Time | The human-readable representation of the last replicated operation time.  |
+| `lastReplicatedOpTime` | object | Time of the last replicated operation |
+| `lastReplicatedOpTime.ts` | string | Timestamp of the last replicated operation |
+| `lastReplicatedOpTime.isoDate` | string | Human-readable date and time of the last replicated operation |
 | `initialSync.completed` | boolean | Initial sync completion status |
-| `initialSync.lagTime` | number | The lag time in logical seconds until the initial sync completed|
+| `initialSync.lagTimeSeconds` | number | Optional. Lag in logical seconds until initial sync completes. |
 | `initialSync.cloneCompleted` | boolean | Clone process completion status |
 | `initialSync.estimatedCloneSizeBytes` | number | Estimated total size to clone (bytes) |
 | `initialSync.clonedSizeBytes` | number | Current cloned size (bytes) |

@@ -112,9 +112,9 @@ When both include and exclude filters are used, the exclude filter takes precede
 === "Command line"
 
     ```{.bash data-prompt="$"}
-    $ pcsm start \ 
-    --include-namespaces="db1.collection1,db2.collection2" \
-    --exclude-namespaces="db3.collection3"
+    $ pcsm start \
+        --include-namespaces="db1.collection1,db2.collection2" \
+        --exclude-namespaces="db3.collection3"
     ```
 
     ??? example "Expected output"
@@ -130,10 +130,12 @@ When both include and exclude filters are used, the exclude filter takes precede
     Send a POST request to the `/start` endpoint:
 
     ```{.bash data-prompt="$"}
-    $ curl -X POST http://localhost:2242/start -d '{
-        "includeNamespaces": ["db1.collection1", "db2.collection2"],
-        "excludeNamespaces": ["db3.collection3"]
-    }'
+    $ curl -X POST http://localhost:2242/start \
+        -H "Content-Type: application/json" \
+        --data '{
+          "includeNamespaces": ["db1.collection1", "db2.collection2"],
+          "excludeNamespaces": ["db3.collection3"]
+        }'
     ```
 
 ## Pause the replication
@@ -185,9 +187,9 @@ The replication may fail for some reason, like lost connectivity or the like. In
     Send a POST request to the `/resume` endpoint:
 
     ```{.bash data-prompt="$"}
-    $ curl -X POST http://localhost:2242/resume -d '{
-        "fromFailure": true
-    }'
+    $ curl -X POST http://localhost:2242/resume \
+        -H "Content-Type: application/json" \
+        --data '{"fromFailure": true}'
     ```
 
 
