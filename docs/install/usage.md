@@ -46,7 +46,7 @@ Then it uses [change streams :octicons-link-external-16:](https://www.mongodb.co
 
 !!! admonition "Version added: 1.2.0"
 
-A namespace collision happens when a run is about to write to a target database or collection that already exists and that the run didn't create. The collision resolution tells {{pcsm.short}} how to handle it. The run either fails and leaves the target as it is, or drops whatever is in the way and continues.
+A namespace collision happens when a run is about to write to a target database or collection that already exists and that the run didn't create. Choose whether the run should fail on a collision or drop the existing database or collection and continue.
 
 Earlier versions always dropped and recreated the selected collections. Starting with version 1.2.0, the run fails by default, so existing target data stays safe unless you choose otherwise.
 
@@ -189,7 +189,7 @@ The following examples set the write concern to `1`:
 
 If you set both, the `--target-write-concern` flag takes precedence over `PCSM_TARGET_WRITE_CONCERN`. Only `pcsm start` reads the variable. The {{pcsm.short}} server ignores it and has no startup option for target write concern, so a run started without a per-run value uses `majority`. {{pcsm.short}} also ignores any write concern set in the target connection string.
 
-The write concern belongs to the run. {{pcsm.short}} saves the value and keeps it through checkpoint recovery and [HA takeover](../high-availability.md#checkpoint-recovery). Since `pcsm resume` and `/resume` don't accept a write concern, the only way to change it is to start a new run. Keep in mind that a new run follows the [collision resolution](#choose-a-collision-resolution), and by default it fails if the target databases still exist.
+The write concern belongs to the run. {{pcsm.short}} saves the value and keeps it through checkpoint recovery and [HA takeover](../high-availability.md#checkpoint-recovery). The CLI rejects `--target-write-concern` on `pcsm resume`. The HTTP `/resume` endpoint ignores `targetWriteConcern`. To change the write concern, start a new run. Keep in mind that a new run follows the [collision resolution](#choose-a-collision-resolution), and by default it fails if the target databases still exist.
 
 To confirm which value is in effect, check the [logs](../logging.md). When a run starts or recovers, the clone and replication components log `Config: TargetWriteConcern: <value>`.
 

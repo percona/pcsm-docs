@@ -19,6 +19,21 @@ Choose the upgrade procedure for your current Percona ClusterSync for MongoDB (P
 3. Save your PCSM startup parameters and the parameters used to start the synchronization run, including connection settings for both clusters, namespace filters, and any other run options. Reuse these parameters after the upgrade unless the target release requires a change.
 4. Plan an interruption to synchronization. Non-disruptive upgrades are not tested or recommended. Stop all PCSM instances that use the target cluster before replacing them, including standby instances in a high-availability deployment.
 
+### Update the target user's permissions
+
+Before starting a run on PCSM 1.2.0 or later with `failDbs` (the default) or `dropDbs`, check that the target user has the [required `dropDatabase` action](install/authentication.md#grant-the-dropdatabase-privilege). If the user lacks it, grant a [custom role :octicons-link-external-16:](https://www.mongodb.com/docs/manual/core/security-user-defined-roles/){:target="_blank"} scoped to the target application databases the run may need to drop.
+
+```javascript
+db.getSiblingDB('admin').createRole({
+  role: 'pcsmDropDatabase',
+  privileges: [{ resource: { db: 'targetDatabase', collection: '' }, actions: ['dropDatabase'] }],
+  roles: [],
+});
+db.getSiblingDB('admin').grantRolesToUser('target', ['pcsmDropDatabase']);
+```
+
+Replace `targetDatabase` with the target database name and `target` with the existing target username. Add a privilege entry for each database the run may need to drop.
+
 ## Upgrade from PCSM earlier than 1.0.0
 
 PCSM 1.0.0 introduced a replication-state compatibility boundary. State created by an earlier version must not be reused when upgrading across that boundary. For example, upgrading directly from PCSM 0.9.0 to 1.1.0 requires the same reset as upgrading from 0.9.0 to 1.0.0.
