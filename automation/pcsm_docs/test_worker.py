@@ -54,6 +54,29 @@ class ClarificationPriority(unittest.TestCase):
         self.assertEqual(proposal['clarifications'], ['Single gap?', 'Existing question?'])
 
 
+class ShellExampleValidation(unittest.TestCase):
+    def test_rejects_unquoted_uri_placeholder_in_changed_mkdocs_fence(self):
+        path = 'docs/start.md'
+        contents = '    ```{.bash data-prompt="$"}\n    $ export PCSM_SOURCE_URI=<source-mongodb-uri>\n    ```\n'
+        with self.assertRaisesRegex(w.Blocked, r'docs/start\.md:1'):
+            w.validate_shell_examples({path: ''}, {path: contents})
+        w.validate_shell_examples({path: ''}, {
+            path: contents.replace('<source-mongodb-uri>', "'<source-mongodb-uri>'")})
+
+    def test_unchanged_examples_are_baseline_and_commands_are_never_executed(self):
+        path = 'docs/start.md'
+        baseline = "```bash\nexport URI=<uri>\n```\n"
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / 'executed'
+            untrusted = f"~~~sh\ntouch '{marker}'\n~~~\n"
+            w.validate_shell_examples({path: baseline}, {path: baseline + untrusted})
+            self.assertFalse(marker.exists())
+
+    def test_non_shell_fence_does_not_open_a_nested_shell_example(self):
+        markdown = "````text\n```bash\nexport URI=<uri>\n```\n````\n"
+        self.assertEqual(list(w.shell_examples(markdown)), [])
+
+
 def event():
     return {'schema_version': 1, 'event_id': 'pcsm-12345-1795608000000-10045',
             'event_type': 'jira.issue.status_changed', 'site_url': w.SITE, 'board_id': 141,
@@ -867,14 +890,19 @@ class EvidenceAndMatching(unittest.TestCase):
         proposal = {'blocker': '', 'summary': 'Change', 'edits': [
             {'path': 'docs/start.md', 'old': 'Old text.', 'new': 'New text.'}],
             'claims': [{'claim': 'Behavior', 'source': source, 'locator': 'Test function'}]}
+        first = {**proposal, 'clarifications': ['Does the implementation enable the behavior?']}
+        second = {**proposal, 'clarifications': ['Which release includes the behavior?',
+                                                'Which release includes the behavior?']}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'docs/docs').mkdir(parents=True)
             (root / 'docs/docs/start.md').write_text('Old text.')
             with patch.object(w, 'command'), patch.object(w, 'build_image'), patch.object(w, 'build_docs'), \
                     patch.object(w, 'validate_changed_markdown'), \
-                    patch.object(w, 'model_response', return_value=proposal) as model:
-                w.draft_and_build(info, evidence, root)
+                    patch.object(w, 'model_response', side_effect=[first, second]) as model:
+                reviewed, _ = w.draft_and_build(info, evidence, root)
+            self.assertEqual(reviewed['clarifications'],
+                             [w.COVERAGE_REVIEW_QUESTION, 'Which release includes the behavior?'])
             expected = sorted([source, w.SITE + '/browse/PCSM-436'])
             self.assertEqual(model.call_args_list[0].args[0]['allowed_claim_sources'], expected)
             self.assertEqual(model.call_args_list[1].args[0]['sources']['allowed_claim_sources'], expected)
