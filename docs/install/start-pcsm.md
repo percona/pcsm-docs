@@ -23,14 +23,14 @@ Start {{pcsm.full_name}}.
     Run Percona ClusterSync for MongoDB with the following command **if you haven't defined MongoDB connection string URI before**:
 
     ```{.bash data-prompt="$"}
-    $ nohup pcsm --source <source-mongodb-uri> --target <target-mongodb-uri> --log-no-color > percona-clustersync-mongodb.log 2>&1 &
+    $ nohup pcsm --source '<source-mongodb-uri>' --target '<target-mongodb-uri>' --log-no-color > percona-clustersync-mongodb.log 2>&1 &
     ```
 
     Alternatively, you can use environment variables:
 
     ```{.bash data-prompt="$"}
-    $ export PCSM_SOURCE_URI=<source-mongodb-uri>
-    $ export PCSM_TARGET_URI=<target-mongodb-uri>
+    $ export PCSM_SOURCE_URI='<source-mongodb-uri>'
+    $ export PCSM_TARGET_URI='<target-mongodb-uri>'
     $ nohup pcsm --log-no-color > percona-clustersync-mongodb.log 2>&1 &
     ```
 
