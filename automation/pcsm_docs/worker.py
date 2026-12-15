@@ -1570,7 +1570,46 @@ def apply_edits(files, proposal, allowed_sources):
     changes = {p: value for p, value in output.items() if value != files[p]}
     if not changes:
         raise Blocked('Draft contains no net documentation changes.')
+    validate_shell_examples(files, changes)
     return changes
+
+
+def shell_examples(markdown):
+    """Yield the opening line and contents of Bash-compatible fenced examples."""
+    fence = None
+    for line_number, line in enumerate(markdown.splitlines(), start=1):
+        if fence is None:
+            match = re.fullmatch(r'\s*(`{3,}|~{3,})\s*(.*)', line)
+            if match:
+                fence, info = match.groups()
+                shell = re.match(r'(?:\{\.)?(?:bash|sh|shell)(?=\s|\}|$)', info)
+                start = line_number
+                script = []
+        elif re.fullmatch(r'\s*' + re.escape(fence[0]) + r'{%d,}\s*' % len(fence), line):
+            if shell:
+                yield start, '\n'.join(script) + '\n'
+            fence = None
+        elif shell:
+            script.append(re.sub(r'^(\s*)\$ ', r'\1', line))
+
+
+def validate_shell_examples(files, changes):
+    """Parse new examples without executing them or exposing their contents."""
+    for path, content in changes.items():
+        baseline = Counter(script for _, script in shell_examples(files[path]))
+        for line, script in shell_examples(content):
+            if baseline[script]:
+                baseline[script] -= 1
+                continue
+            try:
+                result = subprocess.run(
+                    ['bash', '--noprofile', '--norc', '-n', '-s'], input=script, text=True,
+                    env=clean_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise Blocked('Bash could not validate changed shell examples.') from exc
+            if result.returncode:
+                raise Blocked(f'Shell syntax check failed for the example starting at {path}:{line}. '
+                              'Check quoting, placeholders, and line continuations.')
 
 
 def validated_model_response(files, evidence, allowed_sources, instruction, minimal_style_pass=False):
@@ -1594,7 +1633,7 @@ def validated_model_response(files, evidence, allowed_sources, instruction, mini
             'Correct the proposal to satisfy the validation error. Use exact, unique source text '
             'from the supplied documentation context. Preserve the requested scope and evidence. '
             'Do not use a blocker just because an evidence question remains: omit unsupported claims, '
-            'write a specific clarification question, and return any safe, useful edits. Return a '
+            'ask only about behavior that the supplied evidence does not answer, and return any safe, useful edits. Return a '
             'blocker only if no safe, useful documentation edit can be made.',
             minimal_style_pass=minimal_style_pass)
         correction = prepare_proposal(correction)
@@ -2359,7 +2398,8 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
                 corrected = validated_model_response(
                     files, {'sources': repair_context, 'proposal': reviewed, 'coverage_gaps': gaps}, set(sources),
                     'Preserve valid edits and fix the verified coverage gaps. Keep the change in Jira scope, use exact '
-                    'replacement text, cite allowed sources, and preserve genuinely unresolved release and behavior questions. '
+                    'replacement text, cite allowed sources, and retain unresolved questions only. Check prior questions against '
+                    'the supplied implementation evidence and remove questions it answers and paraphrases of retained questions. '
                     + scope,
                     minimal_style_pass=True)
                 remaining = coverage_gaps(files, repair_context, corrected, sources, scope)
@@ -2398,8 +2438,6 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
                     return True
 
                 preserves_existing_edits = all(preserves_edit(edit) for edit in reviewed['edits'])
-                original_questions = set(reviewed.get('clarifications', []))
-                merge_worker_clarifications(corrected, list(original_questions))
                 original_claims = {(item['claim'], item['source'], item['locator'])
                                    for item in reviewed['claims']}
                 gap_sources = {gap['source'] for gap in gaps}
@@ -2504,13 +2542,14 @@ def draft_and_build(info, evidence, root):
         files, {'sources': evidence, 'proposal': proposal}, sources,
         'Pass 2: revise the draft and perform final cleanup. Check each claim against complete source evidence. '
         'Treat linked implementation sources as intended for the Jira Fix Version unless a source explicitly targets another release. Do not call a feature available or shipped without release-specific evidence. Ask about a conflicting release target only when it changes this draft. Retain all source-supported feature behavior for human review. '
-        'Keep unsupported claims out of the documentation. Preserve and '
-        'add specific clarification questions for unresolved evidence. Do not return a blocker '
+        'Keep unsupported claims out of the documentation. Check each prior clarification against the '
+        'supplied implementation, tests, and release evidence. Keep only one question per genuinely unresolved issue. '
+        'When the evidence answers a question, remove it and cite the evidence for any resulting claim. '
+        'Do not return a blocker '
         'solely because SME review is needed; return a blocker only if no safe, useful edit remains.',
         minimal_style_pass=True)
-    # Pass 2 can miss a question from Pass 1. Preserve every unresolved question
-    # unless a human resolves it later, outside the automated drafting pass.
-    merge_worker_clarifications(reviewed, proposal.get('clarifications', []))
+    # Pass 2 adjudicates earlier model questions. Recompute worker notices below.
+    merge_worker_clarifications(reviewed)
     reviewed = review_draft_coverage(files, evidence, reviewed, sources)
     if needs_budget_review:
         merge_worker_clarifications(reviewed, [BUDGET_REVIEW_QUESTION])
@@ -2580,7 +2619,10 @@ def draft_continuation(files, evidence, remaining, first):
              'If there is no distinct verified documentation change, return a blocker without edits.')
     draft = validated_model_response(files, context, sources, scope)
     reviewed = validated_model_response(files, {'sources': context, 'proposal': draft}, sources,
-                                        scope + ' Review the exact edits and source claims.', minimal_style_pass=True)
+                                        scope + ' Review the exact edits and source claims. Retain only questions '
+                                        'the supplied evidence does not answer, one per unresolved issue.',
+                                        minimal_style_pass=True)
+    merge_worker_clarifications(reviewed)
     context['implementation_docs'] = [item for item in context.get('implementation_docs', [])
                                       if item['pr_url'] in sources]
     audited = review_draft_coverage(files, context, reviewed, sources, scope)
