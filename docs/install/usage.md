@@ -123,6 +123,8 @@ For example, including only `db.orders` does not select the database drop. Inclu
 !!! warning "Data outside the filter isn't safe"
     Data outside your namespace filter isn't safe in a target database that the run uses. A source database drop can remove it along with the replicated collections. A source rename can overwrite it, as described in [Source renames across the namespace filter](#source-renames-across-the-namespace-filter).
 
+    With `failDbs` and `dropDbs`, a `dropDatabase` command sent by the previous active instance can take effect after a failover, even after the new active instance has recreated the target database. If a failover overlaps a database drop and recreation, verify the target data before cutover.
+
 To drop the target database, `failDbs` and `dropDbs` need the `dropDatabase` privilege on the target. See [Grant the `dropDatabase` privilege](authentication.md#grant-the-dropdatabase-privilege). On a sharded target, a database drop removes more than the collections. See [Target database drops](../sharding.md#target-database-drops).
 
 ### Source renames across the namespace filter
