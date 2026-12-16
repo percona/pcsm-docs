@@ -114,9 +114,11 @@ When a database is [dropped :octicons-link-external-16:](https://www.mongodb.com
 
 | Resolution | During the initial clone | After the initial clone |
 |---|---|---|
-| `failDbs`, `dropDbs` | {{pcsm.short}} drops only the selected collections. | {{pcsm.short}} drops the whole target database, even if your filter selects only some of its collections. |
-| `failColls` | {{pcsm.short}} drops only the collections and views that this run created, and only if the filter selects the source database. | {{pcsm.short}} drops only the collections and views that this run created. |
-| `dropColls` | {{pcsm.short}} drops every non-system collection and view in the target database, including ones the run never copied, but only if the filter selects the whole source database. | The same. |
+| `failDbs`, `dropDbs` | If the run uses the target database and the filter matches the database drop, {{pcsm.short}} drops every non-system collection and view in it. Otherwise it skips the drop. | {{pcsm.short}} drops the whole target database the run uses, even if your filter selects only some of its collections. |
+| `failColls` | {{pcsm.short}} drops only the collections and views that this run created, and only if the filter matches the database drop. | {{pcsm.short}} drops only the collections and views that this run created. |
+| `dropColls` | If the filter matches the database drop, {{pcsm.short}} drops every non-system collection and view in the target database, including ones the run never copied. | The same. |
+
+For example, including only `db.orders` does not select the database drop. Including `db.*` and excluding `db.other` still selects the database drop.
 
 !!! warning "Data outside the filter isn't safe"
     Data outside your namespace filter isn't safe in a target database that the run uses. A source database drop can remove it along with the replicated collections. A source rename can overwrite it, as described in [Source renames across the namespace filter](#source-renames-across-the-namespace-filter).
