@@ -142,9 +142,10 @@ The `pcsm` process is active but the replication may fail due to a temporary con
           "state": "running",
           "info": "Replicating Changes",
           "nsCollisionResolution": "failDbs",
-          "lagTime": 140,
-          "eventsProcessed": 2301,
-          "lastReplicatedOpTime": "1748889570.1",
+          "lagTimeSeconds": 140,
+          "eventsRead": 2301,
+          "eventsApplied": 2301,
+          "lastReplicatedOpTime": {"ts": "1748889570.1", "isoDate": "2025-06-02T18:39:30Z"},
           "initialSync": {
             "lagTime": 140,
             "estimatedCloneSize": 0,
