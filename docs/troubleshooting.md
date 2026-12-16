@@ -71,7 +71,7 @@ What you do next depends on when and why the run failed:
 | Collision during replication | Remove the reported target database (`failDbs`) or collection (`failColls`). Then run `pcsm resume --from-failure`, which replays the failed event. This works as long as the source oplog still covers the run's resume position. |
 | With `failColls`, a collision on an empty collection that the run created right before {{pcsm.short}} crashed | Drop that collection. Then run `pcsm resume --from-failure`. |
 | `Unauthorized` on `dropDatabase` | [Grant the `dropDatabase` privilege](install/authentication.md#grant-the-dropdatabase-privilege). Then run `pcsm start` again if the run failed at start, or `pcsm resume --from-failure` if it failed during replication. |
-| A source rename moved a collection into the namespace filter (`failDbs`, `failColls`) | A resume replays the same rename and fails again, so you need a new run. Stop every {{pcsm.short}} instance, run [`pcsm reset`](pcsm-commands.md#reset), clean up the target, and run `pcsm start`. |
+| A source rename moved a collection into the namespace filter (`failDbs`, `failColls`) | A resume replays the same rename and fails again, so you need a new run. Stop every {{pcsm.short}} instance, run [`pcsm reset`](pcsm-commands.md#reset), clean up the target, restart the {{pcsm.short}} instances, and run `pcsm start` on the active instance. |
 
 ## Recover PCSM during real-time replication
 
