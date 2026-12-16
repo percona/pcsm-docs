@@ -110,12 +110,12 @@ The `pcsm` process is active but the replication may fail due to a temporary con
            "state": "failed",
            "info": "Failed",
            "nsCollisionResolution": "failDbs",
-           "eventsProcessed": 2301,
-           "lastReplicatedOpTime": "1748889570.1",
+           "lagTimeSeconds": 140,
+           "eventsRead": 2301,
+           "eventsApplied": 2301,
+           "lastReplicatedOpTime": {"ts": "1748889570.1", "isoDate": "2025-06-02T18:39:30Z"},
            "initialSync": {
-             "lagTime": 0,
-             "estimatedCloneSize": 0,
-             "clonedSize": 0,
+             "clonedSizeBytes": 0,
              "completed": true,
              "cloneCompleted": true
            }
@@ -147,9 +147,8 @@ The `pcsm` process is active but the replication may fail due to a temporary con
           "eventsApplied": 2301,
           "lastReplicatedOpTime": {"ts": "1748889570.1", "isoDate": "2025-06-02T18:39:30Z"},
           "initialSync": {
-            "lagTime": 140,
-            "estimatedCloneSize": 0,
-            "clonedSize": 0,
+            "lagTimeSeconds": 140,
+            "clonedSizeBytes": 0,
             "completed": true,
             "cloneCompleted": true
           }
