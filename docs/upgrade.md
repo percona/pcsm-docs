@@ -62,7 +62,7 @@ To upgrade:
     $ pcsm start
     ```
 
-    If you upgraded to version 1.2.0 or later, this run fails with the default resolution, because the target still holds the data from before the upgrade. To overwrite the selected collections as earlier versions did, start with `dropColls`:
+    If you upgraded to version 1.2.0 or later, the default resolution fails when the target databases already exist. To overwrite the selected collections, add `--ns-collision-resolution=dropColls` to your saved `pcsm start` command. Keep your original namespace filters and other run options. Use the following command only for an unfiltered run:
 
     ```{.bash data-prompt="$"}
     $ pcsm start --ns-collision-resolution=dropColls
