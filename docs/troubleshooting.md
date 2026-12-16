@@ -79,7 +79,7 @@ PCSM can successfully complete the initial data clone and then interrupt unexpec
 
 ### Unexpected shutdown
 
-If PCSM exits abnormally or is stopped unexpectedly, restart the `pcsm` service. This is typically sufficient as PCSM resumes replication automatically from the last saved checkpoint.
+If PCSM exits unexpectedly, restart the service with the same PCSM version. PCSM can resume replication from the last saved checkpoint. To change versions, follow the [PCSM upgrade procedure](upgrade.md#upgrade-pcsm).
 
 ??? example "Example logs"
 

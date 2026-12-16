@@ -326,7 +326,7 @@ Use this command only when you need to clear stored PCSM state.
 
 ## Upgrade PCSM
 
-Follow the upgrade procedures for [versions earlier than 1.0.0](upgrade.md#upgrade-from-pcsm-earlier-than-100) or [1.0.0 and later](upgrade.md#upgrade-from-pcsm-100-or-later).
+Follow the [PCSM upgrade procedure](upgrade.md#upgrade-pcsm) to stop all instances, reset the stored state, and start the upgraded instances. Checkpoint recovery requires the PCSM version that wrote the checkpoint.
 
 ## Next steps
 
