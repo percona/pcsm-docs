@@ -173,7 +173,7 @@ The following are response fields:
 |-------|------|-------------|
 | `ok` | boolean | Operation success status |
 | `state` | string | Current replication state |
-| `nsCollisionResolution` | string | The collision resolution that the run uses. Present only when a run exists. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). |
+| `nsCollisionResolution` | string | Available starting with version 1.2.0. The collision resolution that the run uses. Present only when a run exists. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). |
 | `info` | string | Additional information about the current state|
 | `error`| string | (optional): The error message if the operation failed.
 | `lagTimeSeconds` | number | Current lag time in logical seconds between source and target clusters. |
