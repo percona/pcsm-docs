@@ -33,6 +33,37 @@ You need to create users in both source and target clusters. You will use these 
       });
     ```
 
+    Starting with version 1.2.0, the target user also needs the `dropDatabase` privilege for the default collision resolution. See [Grant the `dropDatabase` privilege](#grant-the-dropdatabase-privilege).
+
+## Grant the `dropDatabase` privilege
+
+!!! admonition "Version added: 1.2.0"
+
+With the `failDbs` (default) and `dropDbs` [collision resolutions](usage.md#choose-a-collision-resolution), {{pcsm.short}} sends [`dropDatabase` :octicons-link-external-16:](https://www.mongodb.com/docs/manual/reference/command/dropDatabase/){:target="_blank"} commands to the target. Both do so when a database is dropped on the source, and `dropDbs` also does so to remove an occupied target database.
+
+For collision checks and database drops, the target user needs these MongoDB actions:
+
+* `listDatabases` and `listCollections` to check the target for collisions. The roles in the target user example already grant these actions. With custom roles, the run fails with `Unauthorized` if the target user lacks either action.
+* `dropDatabase` on the target application databases that {{pcsm.short}} can drop with `failDbs` or `dropDbs`. The roles in the target user example don't grant this action.
+
+To grant `dropDatabase`, create a [custom role :octicons-link-external-16:](https://www.mongodb.com/docs/manual/core/security-user-defined-roles/){:target="_blank"} and grant it to the target user:
+
+```javascript
+db.getSiblingDB('admin').createRole({
+  role: 'pcsmDropDatabase',
+  privileges: [{ resource: { db: '', collection: '' }, actions: ['dropDatabase'] }],
+  roles: [],
+});
+db.getSiblingDB('admin').grantRolesToUser('target', ['pcsmDropDatabase']);
+```
+
+The empty `db` value grants the action on all application databases. This also covers a database that is created on the source after the run starts.
+
+`failColls` and `dropColls` don't require the `dropDatabase` action.
+
+!!! note
+    {{pcsm.short}} doesn't check for this privilege at start. Without it, the run fails with `Unauthorized` when it sends its first `dropDatabase`, which can be long after the start. See [Recover from a namespace collision](../troubleshooting.md#recover-from-a-namespace-collision) for the fix.
+
 ## Set MongoDB connection string URI
 
 {{pcsm.full_name}} authenticates in source and target clusters using the MongoDB Connection string URI. It has the following format:
