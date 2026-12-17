@@ -194,6 +194,28 @@ class Guards(unittest.TestCase):
         result = w.apply_edits(files, self.proposal(), {'https://evidence.example'})
         self.assertEqual(result['docs/start.md'], '# Title\nNew text.\nUntouched.\n')
 
+    def test_sibling_context_stays_in_the_same_docs_section(self):
+        files = {
+            'docs/install/usage.md': 'Target',
+            'docs/install/auth.md': 'Same section',
+            'docs/install/config.md': 'Same section',
+            'docs/api.md': 'Other section',
+        }
+        self.assertEqual(set(w.sibling_documentation(files, ('docs/install/usage.md',))),
+                         {'docs/install/auth.md', 'docs/install/config.md'})
+        with patch.object(w, 'MAX_SIBLING_CONTEXT_CHARS', 1):
+            self.assertFalse(w.sibling_documentation(files, ('docs/install/usage.md',)))
+
+    def test_review_handoff_lists_followups_and_developer_questions(self):
+        proposal = self.proposal()
+        proposal['related_pages'] = [
+            {'path': 'docs/api.md', 'reason': 'Verify the timeout cross-reference.'}]
+        proposal['clarifications'] = ['Does this apply to sharded clusters?']
+        body = w.draft_body({'issue': {'key': 'PCSM-1'}}, proposal)
+        self.assertIn('### Claim-to-source map', body)
+        self.assertIn('- `docs/api.md`', body)
+        self.assertEqual(body.count('### Needs dev confirmation'), 1)
+
     def test_reject_unsafe_edit_paths_and_sources(self):
         for path in ['.github/workflows/main.yml', 'docs/../../secret.md', '/tmp/test.md', 'docs/new.md']:
             p = self.proposal()
