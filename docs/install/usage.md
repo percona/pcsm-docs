@@ -42,6 +42,14 @@ Then it uses [change streams :octicons-link-external-16:](https://www.mongodb.co
 
     ```
 
+### Settings retained after recovery
+
+After a restart or [HA takeover](../high-availability.md#checkpoint-recovery), {{pcsm.short}} restores the run's requested clone and replication settings from the checkpoint. These settings include the collection bulk write override, even if change replication did not start before the checkpoint. The checkpoint also retains the target write concern, namespace filters, and any pending automatic pause after initial sync.
+
+{{pcsm.short}} does not reapply server startup flags or environment variables for clone and replication settings during recovery. If the checkpoint lacks saved run options, {{pcsm.short}} uses built-in defaults for clone and replication settings. A checkpoint without saved run options does not restore a pending automatic pause.
+
+Automatic settings remain automatic after recovery. For example, the instance that restores the run uses its own CPU count to determine the automatic replication worker count. Use hosts with the same specifications for all {{pcsm.short}} instances in an HA group.
+
 ### Configure target write concern
 
 !!! admonition "Version added: 1.1.0"

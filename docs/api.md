@@ -170,6 +170,7 @@ The following are response fields:
 |-------|------|-------------|
 | `ok` | boolean | Operation success status |
 | `state` | string | Current replication state |
+| `pauseOnInitialSync` | boolean | `true` while an automatic pause after initial sync is pending. {{pcsm.short}} omits this field when no automatic pause was requested. {{pcsm.short}} also omits the field once the server accepts the automatic pause. |
 | `info` | string | Additional information about the current state|
 | `error`| string | (optional): The error message if the operation failed.
 | `lagTimeSeconds` | number | Current lag time in logical seconds between source and target clusters. |
@@ -191,6 +192,10 @@ The following are response fields:
 | `finalization.unsuccessfulIndexes[].keys` | object | Index key specification |
 | `finalization.unsuccessfulIndexes[].type` | string | Machine-readable failure category (`failed`, `incomplete`, `inconsistent`) |
 | `finalization.unsuccessfulIndexes[].reason` | string | Human-readable reason why finalization failed for this index |
+
+The `pauseOnInitialSync` field can disappear while `state` still reports `pausing`. Wait for `state` to report `paused` before you treat the pause as complete.
+
+The automatic pause occurs once per run. The checkpoint for the pause records its acceptance. Recovery from that checkpoint does not trigger the automatic pause again after you resume replication.
 
 In HA deployments, this endpoint returns HTTP `409` with `error: "not_active"` when the request reaches a standby instance. See [HA responses](#ha-responses) for the optional `me`, `role`, and `group` fields that can also appear in this response.
 
