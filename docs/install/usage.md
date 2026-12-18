@@ -162,8 +162,8 @@ To pause replication automatically when initial sync completes, set `pauseOnInit
 
 For example:
 
-```bash
-curl -X POST http://localhost:2242/start \
+```{.bash data-prompt="$"}
+$ curl -X POST http://localhost:2242/start \
     -H "Content-Type: application/json" \
     --data '{"pauseOnInitialSync": true}'
 ```
