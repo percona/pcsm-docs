@@ -178,7 +178,7 @@ Check the [status response](../api.md#get-status) to monitor the pause:
 
 * {{pcsm.short}} omits `pauseOnInitialSync` once it accepts the automatic pause, and when you don't request one. At that point `state` is `pausing` while queued writes drain, then `paused`, or `failed` if the drain fails.
 
-To continue, run `pcsm resume` or send `POST /resume`. The automatic pause happens only once per run, so a later restart or failover won't pause replication again.
+To continue, run `pcsm resume` or send `POST /resume`. The automatic pause happens once per run. In rare cases, a restart or failover shortly after the automatic pause pauses replication again. Resume it the same way.
 
 ## Resume the replication
 
