@@ -97,7 +97,7 @@ Pull requests write permission covers outcome comments through the GitHub issue-
 Each draft uses an initial proposal, a pass-two review, and up to one correction per invalid proposal. These requests are limited to 12,000 output tokens each. Oversized implementation evidence is read in separate research batches before drafting.
 The workflow timeout is 45 minutes.
 Configure an API project budget separately.
-The workflow uses the official OpenAI Python SDK with timeouts and SDK retries disabled; model names are selected by Responses API capability, not by name substring.
+The workflow uses the official OpenAI Python SDK with a timeout and one retry for transient request failures. Select a model that supports structured output through the Responses API.
 
 ### Release selection
 
@@ -209,6 +209,8 @@ The workflow's validation job still requires the latest Jira transition. If Jira
 2. Read the persisted checkpoint on `automation/pcsm-event-state`. Verify its event digest, `completed` status, publication outcome, and recorded `lock` and `lock_sha` against the run and PR. An in-memory completion message is not sufficient.
 3. Read the ticket lock ref. Remove it only if its commit exactly matches that verified completed checkpoint's `lock_sha`. Do not remove another event's lock. Unknown, running, or uncertain checkpoints require reconciliation of their external writes first.
 4. Restore only the previously approved activation setting and dispatch the latest eligible event. Do not rewrite the old event payload to bypass validation.
+
+The worker retries a temporary Jira or GitHub API read failure once within the same run. This includes the read-only Jira issue search. Optional evidence reads with their own timeout keep that limit. If a service asks the worker to wait longer than 10 seconds before retrying, the worker stops that request. GitHub and Jira writes continue to use the existing read-back and reconciliation checks.
 
 If no verified PR exists, use the run summary for failure details. Preparation failures before publication are checkpointed as `retryable` and release the ticket lock before outcome notification. After correcting the cause, replay the same captured event while it remains eligible. If interrupted before release, replay recovers that recorded owner first. Publication or uncertain writes remain blocked for reconciliation.
 A failed comment request leaves the verified PR intact and the run blocked for review.

@@ -1,4 +1,5 @@
 import copy
+from io import BytesIO
 import json
 import os
 import sys
@@ -6,8 +7,73 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 import worker as w
+
+
+class ApiReadRetries(unittest.TestCase):
+    url = 'https://api.github.com/repos/percona/pcsm-docs'
+
+    def http_error(self, code, headers=None):
+        return HTTPError(self.url, code, 'error', headers or {}, BytesIO())
+
+    def test_transient_reads_retry_once(self):
+        for failure, delay in ((self.http_error(503), 1),
+                               (self.http_error(429, {'Retry-After': '3'}), 3),
+                               (URLError(TimeoutError()), 1)):
+            with self.subTest(error=failure), patch.object(w, 'build_opener') as opener, \
+                    patch.object(w.time, 'sleep') as sleep:
+                request = opener.return_value.open
+                request.side_effect = [failure, BytesIO(b'{"done": true}')]
+
+                self.assertEqual(w.api(self.url, ''), {'done': True})
+                self.assertEqual(request.call_count, 2)
+                sleep.assert_called_once_with(delay)
+
+    def test_read_retry_stops_after_second_failure(self):
+        with patch.object(w, 'build_opener') as opener, patch.object(w.time, 'sleep') as sleep:
+            request = opener.return_value.open
+            request.side_effect = [self.http_error(503), self.http_error(502)]
+
+            with self.assertRaises(w.ApiError) as error:
+                w.api(self.url, '')
+
+            self.assertEqual(error.exception.status, 502)
+            self.assertEqual(request.call_count, 2)
+            sleep.assert_called_once_with(1)
+
+    def test_writes_permanent_errors_and_explicit_timeouts_are_not_retried(self):
+        for status, headers, kwargs in ((503, {}, {'method': 'POST'}),
+                                        (503, {}, {'method': 'PATCH'}),
+                                        (503, {}, {'method': 'DELETE'}),
+                                        (403, {}, {}),
+                                        (429, {'Retry-After': '120'}, {}),
+                                        (503, {}, {'timeout': 2})):
+            with self.subTest(status=status, headers=headers, kwargs=kwargs), \
+                    patch.object(w, 'build_opener') as opener, patch.object(w.time, 'sleep') as sleep:
+                request = opener.return_value.open
+                request.side_effect = self.http_error(status, headers)
+
+                with self.assertRaises(w.ApiError) as error:
+                    w.api(self.url, '', **kwargs)
+
+                self.assertEqual(error.exception.status, status)
+                request.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_only_jira_search_posts_are_treated_as_reads(self):
+        with patch.dict(os.environ, {'JIRA_EMAIL': 'jira@example.com', 'JIRA_API_TOKEN': 'test'}), \
+                patch.object(w, 'build_opener') as opener, patch.object(w.time, 'sleep') as sleep:
+            request = opener.return_value.open
+            request.side_effect = [self.http_error(503), BytesIO(b'{"issues": []}'), self.http_error(503)]
+
+            self.assertEqual(w.jira('/rest/api/3/search/jql', 'POST', {'jql': 'test'}), {'issues': []})
+            with self.assertRaises(w.ApiError):
+                w.jira('/rest/api/3/issue/PCSM-1/remotelink', 'POST', {})
+
+            self.assertEqual(request.call_count, 3)
+            sleep.assert_called_once_with(1)
 
 
 class ClarificationPriority(unittest.TestCase):

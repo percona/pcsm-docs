@@ -9,13 +9,16 @@ import copy
 from collections import Counter
 from contextvars import ContextVar
 from difflib import SequenceMatcher
+from email.utils import parsedate_to_datetime
 import hashlib
 from html import escape
 from html.parser import HTMLParser
+from http.client import IncompleteRead
 import json
 import os
 import posixpath
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -35,6 +38,8 @@ STATE_SAVE_ATTEMPTS = 3
 SOURCE_REFRESH_LIMIT = 2
 LOCK_VERIFY_ATTEMPTS = 5
 LOCK_VERIFY_DELAY_SECONDS = 1
+API_READ_RETRY_STATUSES = {408, 429, 500, 502, 503, 504}
+API_READ_MAX_RETRY_DELAY = 10
 AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
 SME_QUESTIONS_HEADING = '### Needs SME input before publication'
 IGNORE_EXISTING_PR_LABEL = 'pcsm-docs-ignore-existing'
@@ -110,7 +115,27 @@ def required(name):
     return value
 
 
-def api(url, token, method='GET', body=None, basic=False, return_headers=False, timeout=180):
+def api_read_retry_delay(error):
+    if isinstance(error, HTTPError):
+        if error.code not in API_READ_RETRY_STATUSES:
+            return None
+        retry_after = error.headers.get('Retry-After', '') if error.headers else ''
+        if retry_after:
+            try:
+                delay = (int(retry_after) if retry_after.isascii() and retry_after.isdigit()
+                         else parsedate_to_datetime(retry_after).timestamp() - time.time())
+            except (ValueError, TypeError, OverflowError):
+                return None
+            return max(0, delay) if delay <= API_READ_MAX_RETRY_DELAY else None
+        return 1
+    reason = error.reason if isinstance(error, URLError) else error
+    if (isinstance(reason, (ConnectionError, TimeoutError, IncompleteRead))
+            or isinstance(reason, socket.gaierror) and reason.errno == socket.EAI_AGAIN):
+        return 1
+    return None
+
+
+def api(url, token, method='GET', body=None, basic=False, return_headers=False, timeout=None, *, read_only=False):
     headers = {'Accept': 'application/json', 'User-Agent': 'pcsm-docs-event-worker'}
     if token:
         headers['Authorization'] = ('Basic ' if basic else 'Bearer ') + token
@@ -118,15 +143,32 @@ def api(url, token, method='GET', body=None, basic=False, return_headers=False, 
     if body is not None:
         data = json.dumps(body).encode()
         headers['Content-Type'] = 'application/json'
-    try:
-        with build_opener(NoRedirect).open(Request(url, data, headers, method=method), timeout=timeout) as r:
-            payload = r.read(2_000_001)
-            if len(payload) > 2_000_000:
-                raise Blocked('API evidence exceeds safe size; manual review required.')
-            result = json.loads(payload) if payload else {}
-            return (result, r.headers) if return_headers else result
-    except HTTPError as exc:
-        raise ApiError(exc.code) from None
+    # Callers that supply a timeout manage a separate deadline for optional evidence.
+    attempts = 2 if (method == 'GET' or read_only) and timeout is None else 1
+    request_timeout = 180 if timeout is None else timeout
+    for attempt in range(attempts):
+        try:
+            request = Request(url, data, headers, method=method)
+            with build_opener(NoRedirect).open(request, timeout=request_timeout) as response:
+                payload = response.read(2_000_001)
+                if len(payload) > 2_000_000:
+                    raise Blocked('API evidence exceeds safe size; manual review required.')
+                remaining = getattr(response, 'length', None)
+                if remaining is not None and remaining > 0:
+                    raise IncompleteRead(payload, remaining)
+                result = json.loads(payload) if payload else {}
+                return (result, response.headers) if return_headers else result
+        except (URLError, OSError, IncompleteRead) as exc:
+            if isinstance(exc, HTTPError):
+                exc.close()
+            delay = api_read_retry_delay(exc) if attempt + 1 < attempts else None
+            if delay is not None:
+                print('Temporary API read failure. Retrying once.', flush=True)
+                time.sleep(delay)
+                continue
+            if isinstance(exc, HTTPError):
+                raise ApiError(exc.code) from None
+            raise
 
 
 def gh_actor():
@@ -649,7 +691,8 @@ def development_pull_request_numbers(key):
 def jira(path, method='GET', body=None):
     auth = base64.b64encode((required('JIRA_EMAIL') + ':' + required('JIRA_API_TOKEN')).encode()).decode()
     jira_api = 'https://api.atlassian.com/ex/jira/07843b62-f0f6-4c9c-9c42-aaad27e6ff03'
-    return api(jira_api + path, auth, method, body, basic=True)
+    return api(jira_api + path, auth, method, body, basic=True,
+               read_only=method == 'POST' and path == '/rest/api/3/search/jql')
 
 
 def digest(value):
@@ -1525,7 +1568,7 @@ def model_response(evidence, instruction, minimal_style_pass=False, *, schema=SC
     if len(serialized) > MAX_MODEL_INPUT_CHARS:
         raise Blocked('Model input exceeds the worker limit. See the input size breakdown in the run log.')
     from openai import OpenAI
-    client = OpenAI(api_key=required('OPENAI_API_KEY'), max_retries=0, timeout=180)
+    client = OpenAI(api_key=required('OPENAI_API_KEY'), max_retries=1, timeout=180)
     instructions = instruction
     if schema is SCHEMA:
         instructions = Path(__file__).with_name('prompt.txt').read_text() + '\n' + instruction
