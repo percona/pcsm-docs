@@ -158,7 +158,7 @@ You can pause the replication at any moment. {{pcsm.short}} stops the replicatio
 
 ### Pause automatically after initial sync
 
-To pause replication automatically when initial sync completes, set `pauseOnInitialSync` to `true` in the `/start` request. This starts a new synchronization run and drops and recreates the selected target collections, as described in [Start the replication](#start-the-replication).
+To pause replication automatically when initial sync completes, set `pauseOnInitialSync` to `true` in the `/start` request.
 
 For example:
 
