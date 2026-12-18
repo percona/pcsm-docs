@@ -9,7 +9,7 @@ When [starting the `pcsm` process](start-pcsm.md), you can use the following opt
 - `--ha-lease-ttl`: Sets the lease time to live (TTL), which controls how long the active instance keeps its lease if it can't renew it (default: 10s). See [Configure the HA lease TTL](../high-availability.md#configure-the-ha-lease-ttl) for accepted values and failover considerations.
 - `--log-level`: The log level (default: "info")
 - `--log-json`: Output log in JSON format with disabled color
-- `--no-color`: Disable log ANSI color
+- `--log-no-color`: Disable log ANSI color
 - `--mongodb-operation-timeout`: Timeout for MongoDB operations (default: 5m)
 - `--clone-num-parallel-collections`: Number of collections cloned in parallel during clone.
 - `--clone-num-read-workers`: Number of read workers that read collection segments from the source. Shared for all collections.
