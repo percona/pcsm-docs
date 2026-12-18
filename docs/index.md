@@ -2,7 +2,7 @@
 
 !!! note ""
 
-    This is the documentation for the latest release, **{{pcsm.short}} {{release}}** ([Release Notes](https://docs.percona.com/percona-clustersync-for-mongodb/release-notes/{{release}}.md)).
+    This is the documentation for the latest release, **{{pcsm.short}} {{release}}** ([Release Notes](release-notes/{{release}}.md)).
 
 
 --8<-- "pcsm-description.md"
