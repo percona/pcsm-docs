@@ -47,7 +47,7 @@ If a database name contains `,` or `=`, set the mapping in the `/start` request 
 To confirm the mapping in use, look for `namespaceMapping` in the [`GET /status`](api.md#get-status) response:
 
 ```json
-"namespaceMapping": { "dbA": "dbB" }
+{ "namespaceMapping": { "dbA": "dbB" } }
 ```
 
 ## Mapping rules
