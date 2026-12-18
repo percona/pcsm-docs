@@ -174,7 +174,7 @@ If {{pcsm.short}} restarts or fails over after the initial clone completes but b
 
 Check the [status response](../api.md#get-status) to monitor the pause:
 
-* `pauseOnInitialSync: true` means the automatic pause is still pending.
+* `pauseOnInitialSync: true` means the automatic pause is requested and not accepted yet. Once `initialSync.completed` is `true`, check that `state` changes to `pausing` and then `paused`. If replication keeps running, pause it manually.
 
 * {{pcsm.short}} omits `pauseOnInitialSync` once it accepts the automatic pause, and when you don't request one. At that point `state` is `pausing` while queued writes drain, then `paused`, or `failed` if the drain fails.
 
