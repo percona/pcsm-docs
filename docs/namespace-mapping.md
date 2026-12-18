@@ -29,7 +29,7 @@ To replicate `dbA.orders` into `dbB.orders`, start the run like this:
       --data '{"includeNamespaces":["dbA.orders"],"namespaceMapping":{"dbA":"dbB"}}'
     ```
 
-Namespace filters always match source names. That's why the filter above says `dbA.orders` and not `dbB.orders`. {{pcsm.short}} clones the collection into `dbB.orders` and applies all later changes there. If someone drops `dbA` on the source, the drop applies to `dbB` on the target.
+Namespace filters always match source names. That's why the filter above says `dbA.orders` and not `dbB.orders`. {{pcsm.short}} clones the collection into `dbB.orders` and applies all later changes there. If someone drops `dbA` on the source after the clone, `failDbs` (the default) and `dropDbs` drop the entire target database `dbB` that the run uses, even though the filter selects only `dbA.orders`. See [Source database drops](install/usage.md#source-database-drops) for how each collision resolution handles the drop.
 
 ## Map several databases
 
