@@ -189,7 +189,7 @@ The following are response fields:
 | `finalization.completedAt` | string | RFC3339 timestamp when finalization completed (omitted while finalization in progress) |
 | `finalization.unsuccessfulIndexes` | array | List of indexes that were not finalized successfully (omitted when empty) |
 | `finalization.unsuccessfulIndexes[].namespace` | string | Source namespace in `database.collection` format. |
-| `finalization.unsuccessfulIndexes[].targetNamespace` | string | Target namespace in `database.collection` format. PCSM includes this field when it differs from `namespace`. |
+| `finalization.unsuccessfulIndexes[].targetNamespace` | string | Available starting with version 1.2.0. Target namespace in `database.collection` format. PCSM includes this field when it differs from `namespace`. |
 | `finalization.unsuccessfulIndexes[].indexName` | string | Index name |
 | `finalization.unsuccessfulIndexes[].keys` | object | Index key specification |
 | `finalization.unsuccessfulIndexes[].type` | string | Machine-readable failure category (`failed`, `incomplete`, `inconsistent`) |
