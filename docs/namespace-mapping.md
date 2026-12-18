@@ -81,7 +81,8 @@ What you do next depends on when the run failed:
 | When the run fails | What to do |
 |---|---|
 | Before the initial clone copies data | `/start` still returns `{"ok": true}`, so check `GET /status` for the failure. Fix the mapping or the namespace filter and start the run again. |
-| During replication | `pcsm resume --from-failure` replays the same event and fails again. Stop every {{pcsm.short}} instance and [reset the stored state](high-availability.md#reset-ha-state). Then start a new run with a corrected mapping or filter. The target still holds data from the failed run, so clean it up before you start again. If you changed the mapping, that includes the old target database. |
+| After some data was copied, with `initialSync.cloneCompleted` still `false` | Sharding a source collection during the clone can reduce the target namespace length limit from 255 to 235 bytes. Correct the mapping or filter, clean up the partial copy and start a new run. |
+| During change replication, including catch-up (`initialSync.cloneCompleted` is `true`) | `pcsm resume --from-failure` replays the same event and fails again. Stop every {{pcsm.short}} instance and [reset the stored state](high-availability.md#reset-ha-state). Clean up the data the failed run left on the target, including the old copy if you change the mapping. Restart {{pcsm.short}} and start a new run with the corrected mapping or filter. |
 
 ## Next steps
 
