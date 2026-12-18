@@ -160,8 +160,8 @@ source supports it, and omit it otherwise:
   privilege produces.
 - Each case where a command or request reports success and the run fails afterward. Say where the
   reader finds the failure and quote the sourced error text.
-- Fields added to status output, logs, and reports. Add each field to the reference table and to every
-  existing example of that output on the supplied pages.
+- Fields added to status output, logs, and reports. Document when each field appears or is
+  omitted. Update the reference table and only the examples where the field would appear.
 - Conditions that the reader must maintain during a run, and every case where the product removes or
   overwrites data outside the selected scope. Put these in a warning.
 - What a server from an earlier release does when it receives the option.
