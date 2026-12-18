@@ -1,1 +1,1 @@
-{"digest": "456781332da473597c1a867b65c0d49696055c8b400e8a2f105e88d77a0e8ed9", "lock": "automation/pcsm-lock-pcsm-401", "lock_sha": "827b4eb1cce18a5decb96314d4b3526ad476d9b3", "run_id": "50271145576", "stages": {}, "status": "running"}
+{"digest": "456781332da473597c1a867b65c0d49696055c8b400e8a2f105e88d77a0e8ed9", "last_error": "No implementation PR link was found in the ticket or Jira Development summary.", "lock": "automation/pcsm-lock-pcsm-401", "lock_sha": "827b4eb1cce18a5decb96314d4b3526ad476d9b3", "run_id": "50271145576", "stages": {}, "status": "retryable"}
