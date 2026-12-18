@@ -27,7 +27,7 @@ Other combinations may start but are not tested or officially supported. PCSM re
 | 8.0.x | 8.0.x | **Yes** | — |
 | 8.0.x | 7.0.x | **No** | Downgrade replication is not supported. |
 | 7.0.x | 6.0.x | **No** | Downgrade replication is not supported. |
-| Any higher version | Any lower version | **No** | Downgrade paths are not supported. |
+| Any higher major version | Any lower major version | **No** | Downgrade paths are not supported. |
 
 Use only the version combinations listed as supported in the table above. Unsupported binary-version combinations may start successfully, but they are not tested or officially supported.
 
