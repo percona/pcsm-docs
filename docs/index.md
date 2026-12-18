@@ -7,8 +7,8 @@
 
 --8<-- "pcsm-description.md"
 
-[Get started :material-arrow-right:](https://docs.percona.com/percona-clustersync-for-mongodb/installation.md){.md-button}
-[How {{pcsm.full_name}} works :material-arrow-right:](https://docs.percona.com/percona-clustersync-for-mongodb/intro.md){.md-button}
+[Get started :material-arrow-right:](installation.md){.md-button}
+[How {{pcsm.full_name}} works :material-arrow-right:](intro.md){.md-button}
 
 ## Features
 
