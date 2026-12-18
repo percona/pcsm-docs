@@ -176,7 +176,7 @@ The following are response fields:
 | `lagTimeSeconds` | number | Current lag time in logical seconds between source and target clusters. |
 | `eventsRead` | number | Total number of events read from the source |
 | `eventsApplied` | number | Total number of events applied to the target |
-| `namespaceMapping` | object | Source-to-target database mapping for the run. {{pcsm.short}} omits this field if the run has no mapping. |
+| `namespaceMapping` | object | Available starting with version 1.2.0. Source-to-target database mapping for the run. {{pcsm.short}} omits this field if the run has no mapping. |
 | `lastReplicatedOpTime.ts` | string | The timestamp of the last replicated operation time.  |
 | `lastReplicatedOpTime.isoDate` | date.Time | The human-readable representation of the last replicated operation time.  |
 | `initialSync.completed` | boolean | Initial sync completion status |
