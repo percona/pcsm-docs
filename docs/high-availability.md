@@ -57,7 +57,6 @@ After a restart or HA failover, PCSM restores the run's clone and replication tu
 
 Settings that PCSM tunes automatically stay automatic. For example, if the replication worker count is automatic, PCSM recalculates it from the CPU count of the recovering instance. To keep performance consistent, run all PCSM instances on hosts with the same specifications. See [Set up high availability](#set-up-high-availability).
 
-A pending automatic pause after initial sync carries over too. It happens only once per run. See [Pause automatically after initial sync](install/usage.md#pause-automatically-after-initial-sync).
 
 The default timings are:
 
