@@ -6,14 +6,7 @@ At startup, PCSM rejects a binary-version downgrade, where the source major vers
 
 ## Supported scenarios
 
-The compatibility matrix lists the MongoDB binary major-version combinations supported for synchronization.
-
-In the current release, supported scenarios are:
-
-- Both clusters run the same major version.
-- The target cluster runs the next supported higher major version shown in the matrix.
-
-Other combinations may start but are not tested or officially supported. PCSM rejects binary-version downgrade paths.
+The table lists the supported source and target versions. Both clusters must meet the [minimum MongoDB versions](deployment.md). The target can run the same major version as the source or a higher one marked as supported in the table.
 
 ## Version compatibility matrix
 
@@ -40,7 +33,7 @@ PCSM checks the FCV of both clusters when each PCSM process starts. To check FCV
 - **Replica set:** Connect to the primary and run `db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })`.
 - **Sharded cluster:** Connect to `mongos` and run `db.getSiblingDB("admin").getCollection("system.version").findOne({ _id: "featureCompatibilityVersion" })`.
 
-To change the FCV, see [setFeatureCompatibilityVersion :octicons-link-external-16:](https://www.mongodb.com/docs/manual/reference/command/setFeatureCompatibilityVersion/){.power-number} in the MongoDB documentation.
+To change the FCV, see [setFeatureCompatibilityVersion :octicons-link-external-16:](https://www.mongodb.com/docs/manual/reference/command/setFeatureCompatibilityVersion/){:target="_blank"} in the MongoDB documentation.
 
 - The source FCV must be equal to or lower than the target FCV. If the source FCV is higher, PCSM rejects startup with an error such as `source FCV 8.0 is higher than target FCV 7.0; replication is not supported`.
 - If the source FCV is lower than the target FCV, the FCV check passes and PCSM logs a warning. Swapping the clusters requires a new synchronization. For that run, the original target's FCV must be no higher than the original source's, and the swapped deployment and binary-version combination must also be supported.
