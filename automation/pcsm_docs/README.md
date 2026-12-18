@@ -225,3 +225,41 @@ References:
 - [GitHub Actions job summaries](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary)
 
 - [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
+
+## First-draft quality pilot
+
+Score the **first commit posted by the worker**, before a reviewer or author changes it.
+The PR scorecard links to that commit and records the target release, docs base, and
+verified implementation revisions. For stacked drafts, use the first PR for the pilot.
+Count a required item absent from that PR as an omission, even if a continuation covers it.
+
+1. Engineering reviews the required technical items against the implementation revisions.
+   Use the proposed inventory as a starting point. Include missing requirements and
+   unsupported claims, consolidate duplicates, and mark each item `pass`, `fail`, or
+   `unknown`. Unknowns count in the denominator. The target is **95%**, with no critical
+   failure such as a data-loss risk, unsafe recovery step, or incorrect compatibility claim.
+2. Documentation records a pass or fail for all five editorial criteria in the PR.
+   The target is **80%** (four of five). Score the draft itself. Review the automation
+   handoff separately.
+3. Record both results on the PR against the immutable draft commit. For the pilot,
+   record one entry per Jira ticket in delivery order for the next 20 consecutive first
+   drafts. Add pending entries as drafts arrive, and fill them in after human review.
+   Report failed deliveries separately.
+
+The worker checks shell and JSON syntax, compares API examples against available
+implementation evidence during the coverage pass, runs Vale and the strict MkDocs build,
+and detects new broken relative links and anchors in the rendered site. Syntax failures go through the existing proposal correction pass. These checks
+do not execute examples, prove semantic correctness, or check remote link availability.
+Human reviewers supply the quality results.
+
+Run the offline scorer with human results. It accepts a JSON array via standard input
+and reports per-draft scores, pending reviews, and how many of the first 20 drafts met both targets.
+
+```bash
+python automation/pcsm_docs/quality.py < reviews.json
+```
+
+Each JSON record has `ticket`, the full `draft_sha`, a `technical` array of verdicts,
+`critical_failure` (Boolean), and an `editorial` object with Boolean results for
+`task_clarity`, `structure`, `style`, `examples`, and `links`. Use `null` for a pending
+technical or editorial review. A pending review receives no passing result.
