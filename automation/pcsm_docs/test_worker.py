@@ -1,4 +1,5 @@
 import copy
+from io import BytesIO
 import json
 import os
 import sys
@@ -6,8 +7,73 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 import worker as w
+
+
+class ApiReadRetries(unittest.TestCase):
+    url = 'https://api.github.com/repos/percona/pcsm-docs'
+
+    def http_error(self, code, headers=None):
+        return HTTPError(self.url, code, 'error', headers or {}, BytesIO())
+
+    def test_transient_reads_retry_once(self):
+        for failure, delay in ((self.http_error(503), 1),
+                               (self.http_error(429, {'Retry-After': '3'}), 3),
+                               (URLError(TimeoutError()), 1)):
+            with self.subTest(error=failure), patch.object(w, 'build_opener') as opener, \
+                    patch.object(w.time, 'sleep') as sleep:
+                request = opener.return_value.open
+                request.side_effect = [failure, BytesIO(b'{"done": true}')]
+
+                self.assertEqual(w.api(self.url, ''), {'done': True})
+                self.assertEqual(request.call_count, 2)
+                sleep.assert_called_once_with(delay)
+
+    def test_read_retry_stops_after_second_failure(self):
+        with patch.object(w, 'build_opener') as opener, patch.object(w.time, 'sleep') as sleep:
+            request = opener.return_value.open
+            request.side_effect = [self.http_error(503), self.http_error(502)]
+
+            with self.assertRaises(w.ApiError) as error:
+                w.api(self.url, '')
+
+            self.assertEqual(error.exception.status, 502)
+            self.assertEqual(request.call_count, 2)
+            sleep.assert_called_once_with(1)
+
+    def test_writes_permanent_errors_and_explicit_timeouts_are_not_retried(self):
+        for status, headers, kwargs in ((503, {}, {'method': 'POST'}),
+                                        (503, {}, {'method': 'PATCH'}),
+                                        (503, {}, {'method': 'DELETE'}),
+                                        (403, {}, {}),
+                                        (429, {'Retry-After': '120'}, {}),
+                                        (503, {}, {'timeout': 2})):
+            with self.subTest(status=status, headers=headers, kwargs=kwargs), \
+                    patch.object(w, 'build_opener') as opener, patch.object(w.time, 'sleep') as sleep:
+                request = opener.return_value.open
+                request.side_effect = self.http_error(status, headers)
+
+                with self.assertRaises(w.ApiError) as error:
+                    w.api(self.url, '', **kwargs)
+
+                self.assertEqual(error.exception.status, status)
+                request.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_only_jira_search_posts_are_treated_as_reads(self):
+        with patch.dict(os.environ, {'JIRA_EMAIL': 'jira@example.com', 'JIRA_API_TOKEN': 'test'}), \
+                patch.object(w, 'build_opener') as opener, patch.object(w.time, 'sleep') as sleep:
+            request = opener.return_value.open
+            request.side_effect = [self.http_error(503), BytesIO(b'{"issues": []}'), self.http_error(503)]
+
+            self.assertEqual(w.jira('/rest/api/3/search/jql', 'POST', {'jql': 'test'}), {'issues': []})
+            with self.assertRaises(w.ApiError):
+                w.jira('/rest/api/3/issue/PCSM-1/remotelink', 'POST', {})
+
+            self.assertEqual(request.call_count, 3)
+            sleep.assert_called_once_with(1)
 
 
 class ClarificationPriority(unittest.TestCase):
@@ -52,6 +118,36 @@ class ClarificationPriority(unittest.TestCase):
         self.assertEqual(proposal['clarifications'], ['Single gap?', 'Existing question?'])
         w.merge_development_clarifications(proposal, {})
         self.assertEqual(proposal['clarifications'], ['Single gap?', 'Existing question?'])
+
+
+class ShellExampleValidation(unittest.TestCase):
+    def test_rejects_unquoted_uri_placeholder_in_changed_mkdocs_fence(self):
+        path = 'docs/start.md'
+        contents = '    ```{.bash data-prompt="$"}\n    $ export PCSM_SOURCE_URI=<source-mongodb-uri>\n    ```\n'
+        with self.assertRaisesRegex(w.Blocked, r'docs/start\.md:1'):
+            w.validate_examples({path: ''}, {path: contents})
+        w.validate_examples({path: ''}, {
+            path: contents.replace('<source-mongodb-uri>', "'<source-mongodb-uri>'")})
+
+    def test_unchanged_examples_are_baseline_and_commands_are_never_executed(self):
+        path = 'docs/start.md'
+        baseline = "```bash\nexport URI=<uri>\n```\n"
+        with tempfile.TemporaryDirectory() as directory:
+            marker = Path(directory) / 'executed'
+            untrusted = f"~~~sh\ntouch '{marker}'\n~~~\n"
+            w.validate_examples({path: baseline}, {path: baseline + untrusted})
+            self.assertFalse(marker.exists())
+
+    def test_invalid_changed_json_is_rejected(self):
+        path = 'docs/api.md'
+        valid = '```json\n{"enabled": true}\n```\n'
+        w.validate_examples({path: ''}, {path: valid})
+        with self.assertRaisesRegex(w.Blocked, r'JSON syntax check failed.*docs/api\.md:1'):
+            w.validate_examples({path: valid}, {path: valid.replace('true', 'TRUE')})
+
+    def test_non_shell_fence_does_not_open_a_nested_shell_example(self):
+        markdown = "````text\n```bash\nexport URI=<uri>\n```\n````\n"
+        self.assertEqual(list(w.fenced_examples(markdown)), [])
 
 
 def event():
@@ -211,9 +307,12 @@ class Guards(unittest.TestCase):
         proposal['related_pages'] = [
             {'path': 'docs/api.md', 'reason': 'Verify the timeout cross-reference.'}]
         proposal['clarifications'] = ['Does this apply to sharded clusters?']
-        body = w.draft_body({'issue': {'key': 'PCSM-1'}}, proposal)
+        body = w.draft_body(
+            {'issue': {'key': 'PCSM-1'}, 'release': '1.2.0', 'sha': 'base-sha'},
+            proposal, 'draft-sha')
         self.assertIn('### Claim-to-source map', body)
         self.assertIn('- `docs/api.md`', body)
+        self.assertIn('### First-draft quality scorecard', body)
         self.assertEqual(body.count('### Needs dev confirmation'), 1)
 
     def test_reject_unsafe_edit_paths_and_sources(self):
@@ -456,7 +555,7 @@ class Publication(unittest.TestCase):
         }
         self.saved = {
             **self.created, 'draft': True,
-            'head': {'ref': 'automation/pcsm-461-' + w.digest('1.2.0')[:10] + '-' + w.digest(event()['event_id'])[:10]},
+            'head': {'sha': 'new-commit', 'ref': 'automation/pcsm-461-' + w.digest('1.2.0')[:10] + '-' + w.digest(event()['event_id'])[:10]},
             'base': {'ref': '1.2.0'},
         }
 
@@ -494,6 +593,10 @@ class Publication(unittest.TestCase):
         self.assertEqual(payload['base'], '1.2.0')
         self.assertIn('[Doc] PCSM-461', payload['title'])
         self.assertIn('Claim-to-source map', payload['body'])
+        self.assertIn('First-draft quality scorecard', payload['body'])
+        self.assertIn('/commit/new-commit', payload['body'])
+        self.assertIn('95%', payload['body'])
+        self.assertIn('80%', payload['body'])
         self.assertIn('Confirm behavior for legacy checkpoints.', payload['body'])
         self.assertEqual(self.state.data['pr_url'], self.created['html_url'])
         self.assertEqual(self.state.data['stages']['publication'], 'verified')
@@ -889,14 +992,19 @@ class EvidenceAndMatching(unittest.TestCase):
         proposal = {'blocker': '', 'summary': 'Change', 'edits': [
             {'path': 'docs/start.md', 'old': 'Old text.', 'new': 'New text.'}],
             'claims': [{'claim': 'Behavior', 'source': source, 'locator': 'Test function'}]}
+        first = {**proposal, 'clarifications': ['Does the implementation enable the behavior?']}
+        second = {**proposal, 'clarifications': ['Which release includes the behavior?',
+                                                'Which release includes the behavior?']}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / 'docs/docs').mkdir(parents=True)
             (root / 'docs/docs/start.md').write_text('Old text.')
             with patch.object(w, 'command'), patch.object(w, 'build_image'), patch.object(w, 'build_docs'), \
                     patch.object(w, 'validate_changed_markdown'), \
-                    patch.object(w, 'model_response', return_value=proposal) as model:
-                w.draft_and_build(info, evidence, root)
+                    patch.object(w, 'model_response', side_effect=[first, second]) as model:
+                reviewed, _ = w.draft_and_build(info, evidence, root)
+            self.assertEqual(reviewed['clarifications'],
+                             [w.COVERAGE_REVIEW_QUESTION, 'Which release includes the behavior?'])
             expected = sorted([source, w.SITE + '/browse/PCSM-436'])
             self.assertEqual(model.call_args_list[0].args[0]['allowed_claim_sources'], expected)
             self.assertEqual(model.call_args_list[1].args[0]['sources']['allowed_claim_sources'], expected)

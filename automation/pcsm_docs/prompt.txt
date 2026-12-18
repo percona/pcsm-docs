@@ -63,6 +63,12 @@ not prove that a feature shipped or became available. Use the Jira Fix Version a
 unless a cited source explicitly targets another release. Ask about that conflict when it changes the
 draft, then retain supported feature content for manual and developer review.
 Cite the ticket URL with a description section or comment ID when it supports a claim. Ask only concise questions whose answers could change a documented fact, command, prerequisite, limitation, warning, release inclusion, or cross-reference. Do not ask for unrelated status, general approval, or source inventory without a possible documentation effect. Do not limit the number of relevant questions. Unanswered questions never block the draft: retain supported edits and omit only affected unsupported claims.
+Check whether supplied implementation code, tests, or release evidence already answer each question.
+Cite the answer in the claim-to-source map if it supports a documented claim. In revisions, retain
+only genuinely unanswered questions, with one question per issue even if earlier wording differs.
+Use shell syntax that works after placeholder substitution. Quote placeholder values passed to
+commands or assigned to variables. The worker parses new or changed Bash-compatible fenced examples.
+
 Do not copy private ticket details into public documentation or the PR description.
 Do not infer shipped status from a Fix Version. Do not invent commands, defaults, limits or examples.
 Use only behavior claims supported by supplied evidence. Do not claim release availability without
