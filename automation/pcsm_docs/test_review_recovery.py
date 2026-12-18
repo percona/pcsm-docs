@@ -123,11 +123,12 @@ class Evidence(unittest.TestCase):
                 patch.object(w, 'api', return_value=response) as request:
             references, unavailable = w.collect_implementation_docs(evidence)
         self.assertFalse(unavailable)
-        self.assertEqual(request.call_args_list[0].args[0],
-                         f'https://api.github.com/repos/{repo}/contents/pcsm/README.md?ref={sha}')
-        self.assertEqual(references[0]['url'], f'https://github.com/{repo}/blob/{sha}/pcsm/README.md')
-        self.assertIn('Read status after start.', references[0]['content'])
-        self.assertNotIn('## Unrelated', references[0]['content'])
+        self.assertIn(f'https://api.github.com/repos/{repo}/contents/pcsm/README.md?ref={sha}',
+                      [call.args[0] for call in request.call_args_list])
+        reference = next(item for item in references if item['path'] == 'pcsm/README.md')
+        self.assertEqual(reference['url'], f'https://github.com/{repo}/blob/{sha}/pcsm/README.md')
+        self.assertIn('Read status after start.', reference['content'])
+        self.assertNotIn('## Unrelated', reference['content'])
 
     def test_canonical_evidence_reaches_first_draft_and_audit_repairs_a_gap(self):
         jira_url = w.SITE + '/browse/PCSM-403'
@@ -180,6 +181,77 @@ class Evidence(unittest.TestCase):
             result = w.review_draft_coverage({}, {'implementation_docs': [{}]}, draft, set())
         self.assertEqual(result['edits'], draft['edits'])
         self.assertEqual(result['clarifications'], [w.COVERAGE_REVIEW_QUESTION])
+
+    def test_coverage_repair_preserves_unaffected_draft_text(self):
+        path, other = 'docs/api.md', 'docs/other.md'
+        source = 'https://example.com/readme'
+        files = {path: 'Old.', other: 'Before.'}
+        evidence = {'jira': {}, 'documentation': files,
+                    'implementation_docs': [{'url': source, 'content': 'Supported guidance.'}]}
+        draft = {'blocker': '', 'summary': 'Update.', 'clarifications': [], 'edits': [
+            {'path': path, 'old': 'Old.', 'new': 'Valid first.\n\n### Lone heading\n\nUnsupported claim.\n\nValid last.'},
+            {'path': other, 'old': 'Before.', 'new': 'Keep this edit.'}],
+            'claims': [{'claim': 'Guidance', 'source': source, 'locator': 'Readme'}]}
+        gaps = [
+            {'path': path, 'source': 'draft:' + path, 'quote': '### Lone heading',
+             'gap': 'Remove the lone heading.'},
+            {'path': path, 'source': 'draft:' + path, 'quote': 'Unsupported claim.',
+             'gap': 'Remove the unsupported claim.'},
+        ]
+
+        def run_repair(new_text, *, other_text='Keep this edit.', reported_gaps=gaps, remaining=None):
+            corrected = copy.deepcopy(draft)
+            corrected['edits'][0]['new'] = new_text
+            corrected['edits'][1]['new'] = other_text
+            audit_results = iter([{'gaps': reported_gaps}, {'gaps': remaining or []}])
+
+            def model(payload, instruction, **kwargs):
+                if kwargs.get('schema') is w.COVERAGE_SCHEMA:
+                    return next(audit_results)
+                return copy.deepcopy(corrected)
+
+            with patch.object(w, 'model_response', side_effect=model):
+                return w.review_draft_coverage(files, evidence, copy.deepcopy(draft), {source})
+
+        repaired = 'Valid first.\n\nSupported claim.\n\nValid last.'
+        result = run_repair(repaired)
+        self.assertEqual(result['edits'][0]['new'], repaired)
+        self.assertEqual(result['edits'][1], draft['edits'][1])
+        self.assertEqual(result['clarifications'], [])
+
+        for kwargs in (
+                {'new_text': 'Supported claim.\n\nValid last.'},
+                {'new_text': repaired, 'other_text': 'Different edit.'},
+                {'new_text': repaired, 'remaining': gaps},
+                {'new_text': repaired, 'reported_gaps': [
+                    {'path': path, 'source': source, 'quote': 'Supported guidance.',
+                     'gap': 'Fix the draft.'}]}):
+            with self.subTest(kwargs=kwargs):
+                result = run_repair(**kwargs)
+                self.assertEqual(result['edits'], draft['edits'])
+                self.assertIn(w.COVERAGE_REVIEW_QUESTION, result['clarifications'])
+
+    def test_coverage_repair_rejects_ambiguous_draft_quote(self):
+        path = 'docs/api.md'
+        source = 'https://example.com/readme'
+        files = {path: 'Old.'}
+        evidence = {'jira': {}, 'documentation': files,
+                    'implementation_docs': [{'url': source, 'content': 'Guidance.'}]}
+        draft = {'blocker': '', 'summary': 'Update.', 'clarifications': [], 'edits': [
+            {'path': path, 'old': 'Old.', 'new': 'Repeated. Valid text. Repeated.'}],
+            'claims': [{'claim': 'Guidance', 'source': source, 'locator': 'Readme'}]}
+        corrected = copy.deepcopy(draft)
+        corrected['edits'][0]['new'] = 'Valid text. Repeated.'
+        gap = {'path': path, 'source': 'draft:' + path, 'quote': 'Repeated.', 'gap': 'Remove one.'}
+        audits = iter([{'gaps': [gap]}, {'gaps': []}])
+
+        def model(payload, instruction, **kwargs):
+            return next(audits) if kwargs.get('schema') is w.COVERAGE_SCHEMA else copy.deepcopy(corrected)
+
+        with patch.object(w, 'model_response', side_effect=model):
+            result = w.review_draft_coverage(files, evidence, copy.deepcopy(draft), {source})
+        self.assertEqual(result['edits'], draft['edits'])
+        self.assertIn(w.COVERAGE_REVIEW_QUESTION, result['clarifications'])
 
     def test_commit_file_pages_follow_next_link_and_verify_commit_sha(self):
         repo = 'percona/percona-clustersync-mongodb'
