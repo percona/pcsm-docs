@@ -81,6 +81,10 @@ PCSM can successfully complete the initial data clone and then interrupt unexpec
 
 If PCSM exits unexpectedly, restart the service with the same PCSM version. PCSM can resume replication from the last saved checkpoint. To change versions, follow the [PCSM upgrade procedure](upgrade.md#upgrade-pcsm).
 
+!!! admonition "Version added: 1.2.0"
+
+Checkpoint recovery also restores the run's saved tuning and any pending `pauseOnInitialSync` request. Changing tuning flags or environment variables before you restart doesn't affect the current run. See [Checkpoint recovery](high-availability.md#checkpoint-recovery).
+
 ??? example "Example logs"
 
     ```{.text .no-copy}

@@ -234,6 +234,10 @@ When both include and exclude filters are used, the exclude filter takes precede
 
 ## Pause the replication
 
+Pause the replication to reduce the synchronization load on your clusters during peak traffic or high CPU or I/O pressure, or while you troubleshoot an issue.
+
+### Pause manually
+
 You can pause the replication at any moment. {{pcsm.short}} stops the replication, saves the timestamp, and enters the `paused` state. {{pcsm.short}} uses the saved timestamp after you [resume the replication](#resume-the-replication).
 
 === "Command line"
@@ -249,6 +253,30 @@ You can pause the replication at any moment. {{pcsm.short}} stops the replicatio
     ```{.bash data-prompt="$"}
     $ curl -X POST http://localhost:2242/pause
     ```
+
+### Pause automatically after initial sync
+
+To pause replication automatically when initial sync completes, set `pauseOnInitialSync` to `true` in the `/start` request.
+
+For example:
+
+```{.bash data-prompt="$"}
+$ curl -X POST http://localhost:2242/start \
+    -H "Content-Type: application/json" \
+    --data '{"pauseOnInitialSync": true}'
+```
+
+!!! admonition "Version added: 1.2.0"
+
+If {{pcsm.short}} restarts or fails over after the initial clone completes but before the automatic pause takes effect, it keeps the pending pause. If recovery finds an interrupted initial clone, the run stops in the `failed` state and you need to start a new one. Set `pauseOnInitialSync` again in that `/start` request. The interrupted clone leaves partial data on the target, and the new run fails if a target database it clones into already exists. Drop those databases first, or start the run with a namespace collision resolution that drops them. See [Failover during the initial clone](../high-availability.md#failover-during-the-initial-clone).
+
+Check the [status response](../api.md#get-status) to monitor the pause:
+
+* `pauseOnInitialSync: true` means the automatic pause is requested and not accepted yet. Once `initialSync.completed` is `true`, check that `state` changes to `pausing` and then `paused`. If replication keeps running, pause it manually.
+
+* {{pcsm.short}} omits `pauseOnInitialSync` once it accepts the automatic pause, and when you don't request one. At that point `state` is `pausing` while queued writes drain, then `paused`, or `failed` if the drain fails.
+
+To continue, run `pcsm resume` or send `POST /resume`. The automatic pause happens once per run. In rare cases, a restart or failover shortly after the automatic pause pauses replication again. Resume it the same way.
 
 ## Resume the replication
 

@@ -64,6 +64,17 @@ The empty `db` value grants the action on all application databases. This also c
 !!! note
     {{pcsm.short}} doesn't check for this privilege at start. Without it, the run fails with `Unauthorized` when it sends its first `dropDatabase`, which can be long after the start. See [Recover from a namespace collision](../troubleshooting.md#recover-from-a-namespace-collision) for the fix.
 
+## Privileges for Feature Compatibility Version (FCV) validation
+
+!!! admonition "Version added: 1.2.0"
+
+PCSM reads the FCV of the source and target clusters when it starts. The roles in the examples above already allow this. If you use custom roles, grant the following:
+
+- **Replica sets:** the `getParameter` action on the cluster.
+- **Sharded clusters:** the `find` action on the `admin.system.version` collection.
+
+Without these privileges, PCSM cannot start and reports an authorization error.
+
 ## Set MongoDB connection string URI
 
 {{pcsm.full_name}} authenticates in source and target clusters using the MongoDB Connection string URI. It has the following format:
