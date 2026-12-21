@@ -2466,7 +2466,7 @@ def editorial_wording(text, added_lines):
             yield number, line, revised
 
 
-def editorial_sources(key, release, checkout, changed_paths):
+def editorial_sources(key, release, checkout, patches):
     """Reload the Jira and public implementation evidence for the reviewed draft."""
     if not re.fullmatch(r'PCSM-[1-9][0-9]*', key):
         raise Blocked('Invalid editorial Jira key.')
@@ -2475,23 +2475,27 @@ def editorial_sources(key, release, checkout, changed_paths):
     if issue.get('key') != key or [version.get('name') for version in versions] != [release]:
         raise Blocked('The Jira ticket does not match the draft release.')
     evidence = collect_sources({'issue': issue, 'release': release, 'base': release})
-    if evidence['development_pr_gap'] or evidence['source_changed_during_collection']:
-        raise Blocked('The Jira or implementation evidence is incomplete.')
+    evidence['editorial_source_gaps'] = list(evidence['development_pr_gap'])
+    if evidence['source_changed_during_collection']:
+        evidence['editorial_source_gaps'].append('Implementation evidence changed during collection.')
     files = {str(p.relative_to(checkout)): p.read_text() for p in (checkout / 'docs').rglob('*.md')
              if p.is_file() and p.resolve() == p}
-    if not set(changed_paths) <= files.keys():
-        raise Blocked('Existing documentation for the draft paths was not found.')
-    existing = {path: files[path] for path in changed_paths}
+    changed_paths = [patch['file'] for patch in patches]
+    existing = {path: files[path] for path in changed_paths if path in files}
     select_documentation(files, evidence, existing)
     evidence['existing_documentation'] = existing
 
     # Also follow official upstream references in the existing pages under review.
-    source_issue = {'fields': {'description': '\n'.join(existing[path] for path in changed_paths)}}
+    source_issue = {'fields': {'description': '\n'.join([
+        *(existing[path] for path in changed_paths if path in existing),
+        *(patch['patch'] for patch in patches),
+    ])}}
     upstream = {item['url']: item for item in
                 evidence['upstream_references'] + collect_upstream_references(source_issue, [])
                 if item.get('url') and approved_upstream_url(urlsplit(item['url']))}
-    if any(not item.get('available') for item in upstream.values()):
-        raise Blocked('An official upstream reference was inaccessible.')
+    unavailable = [url for url, item in upstream.items() if not item.get('available')]
+    if unavailable:
+        evidence['editorial_source_gaps'].append('Official upstream evidence unavailable: ' + ', '.join(unavailable))
     evidence['upstream_references'] = list(upstream.values())
 
     # Keep exact implementation patches and reviewer text. Remove account metadata
@@ -2500,7 +2504,7 @@ def editorial_sources(key, release, checkout, changed_paths):
         pr = source['pr']
         revision = pr.get('merge_commit_sha') if pr.get('merged') else (pr.get('head') or {}).get('sha')
         if not re.fullmatch(r'[0-9a-f]{40}', revision or ''):
-            raise Blocked('An implementation PR has no verified revision.')
+            evidence['editorial_source_gaps'].append('An implementation PR has no verified revision.')
         source['pr'] = {field: pr.get(field) for field in ('html_url', 'title', 'body', 'merged')}
         source['pr']['revision'] = revision
         source['files'] = [{field: item.get(field) for field in ('filename', 'status', 'patch')}
