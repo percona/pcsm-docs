@@ -100,7 +100,7 @@ Pull requests write permission covers outcome comments through the GitHub issue-
 Each draft uses an initial proposal, a pass-two review, and up to one correction per invalid proposal. These requests are limited to 12,000 output tokens each. Oversized implementation evidence is read in separate research batches before drafting.
 The workflow timeout is 45 minutes.
 Configure an API project budget separately.
-The workflow uses the official OpenAI Python SDK with timeouts and SDK retries disabled; model names are selected by Responses API capability, not by name substring.
+The workflow uses the official OpenAI Python SDK with a timeout and one retry for transient request failures. Select a model that supports structured output through the Responses API.
 
 ### Release selection
 
@@ -213,6 +213,8 @@ The workflow's validation job still requires the latest Jira transition. If Jira
 3. Read the ticket lock ref. Remove it only if its commit exactly matches that verified completed checkpoint's `lock_sha`. Do not remove another event's lock. Unknown, running, or uncertain checkpoints require reconciliation of their external writes first.
 4. Restore only the previously approved activation setting and dispatch the latest eligible event. Do not rewrite the old event payload to bypass validation.
 
+The worker retries a temporary Jira or GitHub API read failure once within the same run. This includes the read-only Jira issue search. Optional evidence reads with their own timeout keep that limit. If a service asks the worker to wait longer than 10 seconds before retrying, the worker stops that request. GitHub and Jira writes continue to use the existing read-back and reconciliation checks.
+
 If no verified PR exists, use the run summary for failure details. Preparation failures before publication are checkpointed as `retryable` and release the ticket lock before outcome notification. After correcting the cause, replay the same captured event while it remains eligible. If interrupted before release, replay recovers that recorded owner first. Publication or uncertain writes remain blocked for reconciliation.
 A failed comment request leaves the verified PR intact and the run blocked for review.
 The worker does not process review feedback; outcome comments state that human review is required.
@@ -226,3 +228,41 @@ References:
 - [GitHub Actions job summaries](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary)
 
 - [Responses API](https://developers.openai.com/api/reference/resources/responses/methods/create)
+
+## First-draft quality pilot
+
+Score the **first commit posted by the worker**, before a reviewer or author changes it.
+The PR scorecard links to that commit and records the target release, docs base, and
+verified implementation revisions. For stacked drafts, use the first PR for the pilot.
+Count a required item absent from that PR as an omission, even if a continuation covers it.
+
+1. Engineering reviews the required technical items against the implementation revisions.
+   Use the proposed inventory as a starting point. Include missing requirements and
+   unsupported claims, consolidate duplicates, and mark each item `pass`, `fail`, or
+   `unknown`. Unknowns count in the denominator. The target is **95%**, with no critical
+   failure such as a data-loss risk, unsafe recovery step, or incorrect compatibility claim.
+2. Documentation records a pass or fail for all five editorial criteria in the PR.
+   The target is **80%** (four of five). Score the draft itself. Review the automation
+   handoff separately.
+3. Record both results on the PR against the immutable draft commit. For the pilot,
+   record one entry per Jira ticket in delivery order for the next 20 consecutive first
+   drafts. Add pending entries as drafts arrive, and fill them in after human review.
+   Report failed deliveries separately.
+
+The worker checks shell and JSON syntax, compares API examples against available
+implementation evidence during the coverage pass, runs Vale and the strict MkDocs build,
+and detects new broken relative links and anchors in the rendered site. Syntax failures go through the existing proposal correction pass. These checks
+do not execute examples, prove semantic correctness, or check remote link availability.
+Human reviewers supply the quality results.
+
+Run the offline scorer with human results. It accepts a JSON array via standard input
+and reports per-draft scores, pending reviews, and how many of the first 20 drafts met both targets.
+
+```bash
+python automation/pcsm_docs/quality.py < reviews.json
+```
+
+Each JSON record has `ticket`, the full `draft_sha`, a `technical` array of verdicts,
+`critical_failure` (Boolean), and an `editorial` object with Boolean results for
+`task_clarity`, `structure`, `style`, `examples`, and `links`. Use `null` for a pending
+technical or editorial review. A pending review receives no passing result.

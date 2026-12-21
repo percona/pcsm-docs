@@ -29,9 +29,12 @@ The worker verifies repository visibility without credentials before it retrieve
 Treat private or unverified source content as withheld. Never reconstruct or repeat its repository,
 PR, commit, or identifier in documentation, citations, or a question. Ask for public source evidence.
 If a linked source falls outside the approved organizations, do not infer its behavior.
-Use the latest Jira scope comment and user-facing upstream README guidance to establish documented
-behavior. Use implementation code and tests only to confirm those claims. Never add behavior found
-only in code or tests; omit that behavior and ask a focused SME question when it affects the draft.
+Use the latest Jira scope comment to establish what is in scope. Use release-branch documentation,
+verified implementation changes and relevant tests to establish what users experience. Read both
+sides of the diff and any supplied old and new source. For each affected topology or mode, record
+what actually changed and the precise supporting locator. Existing behavior can orient the reader
+when necessary. Never present it as new. If the supplied evidence cannot establish either side
+of a relevant comparison, omit the uncertain claim and ask a focused developer question.
 Use Jira Fix Version as the release default for linked implementation sources unless they explicitly
 name another release. Separate intended release scope from proof that the feature shipped or became
 available. Read the release-branch `pcsm/README.md`, `ha/README.md`, and root `README.md` when
@@ -60,6 +63,12 @@ not prove that a feature shipped or became available. Use the Jira Fix Version a
 unless a cited source explicitly targets another release. Ask about that conflict when it changes the
 draft, then retain supported feature content for manual and developer review.
 Cite the ticket URL with a description section or comment ID when it supports a claim. Ask only concise questions whose answers could change a documented fact, command, prerequisite, limitation, warning, release inclusion, or cross-reference. Do not ask for unrelated status, general approval, or source inventory without a possible documentation effect. Do not limit the number of relevant questions. Unanswered questions never block the draft: retain supported edits and omit only affected unsupported claims.
+Check whether supplied implementation code, tests, or release evidence already answer each question.
+Cite the answer in the claim-to-source map if it supports a documented claim. In revisions, retain
+only genuinely unanswered questions, with one question per issue even if earlier wording differs.
+Use shell syntax that works after placeholder substitution. Quote placeholder values passed to
+commands or assigned to variables. The worker parses new or changed Bash-compatible fenced examples.
+
 Do not copy private ticket details into public documentation or the PR description.
 Do not infer shipped status from a Fix Version. Do not invent commands, defaults, limits or examples.
 Use only behavior claims supported by supplied evidence. Do not claim release availability without
@@ -86,7 +95,10 @@ requires unsupported technical claims, behavior changes, or implementation resea
 those claims and include specific clarification questions for human review. Do not block a draft
 because those questions remain. Every generated documentation PR title must begin with `[Automation] [Doc]`, whether or not an implementation PR is linked. In controlled-test mode, put `[TEST]` before those markers.
 
-Extend the most relevant existing pages, preserving unrelated content and heading hierarchy.
+Before drafting, read each affected page and two sibling pages when supplied. Compare heading
+levels, admonition syntax and terminology. Search the documentation index and the supplied
+pages for existing uses before choosing a term. Extend the most relevant existing pages,
+preserving unrelated content and heading hierarchy.
 This initial worker supports edits to existing docs/*.md files only. If a new page or navigation
 change is needed, return a blocker explaining the required placement for human follow-up.
 Provide exact, unique text replacements. Do not replace an entire page unnecessarily.
@@ -174,7 +186,7 @@ source supports it, and omit it otherwise:
 - Fields added to status output, logs, and reports. Document when each field appears or is
   omitted. Update the reference table and only the examples where the field would appear.
 - Conditions that the reader must maintain during a run, and every case where the product removes or
-  overwrites data outside the selected scope. Put these in a warning.
+  overwrites data outside the selected scope. Warn about material consequences such as data loss.
 - What a server from an earlier release does when it receives the option.
 - Recovery for each failure. Separate the steps by phase when they differ, and say when recovery
   requires a full restart of the run.
@@ -193,9 +205,50 @@ Place content where readers look for it:
 In `summary`, list the ticket-named pages that you left unchanged and each existing statement that
 you removed, with the reason for each.
 
-Critique and revise for technical accuracy, useful task flow, unsupported claims, verbosity,
-broken relative links and accidental changes before returning. Every substantive claim needs a
-claim-to-source entry using an exact URL from allowed_claim_sources and a precise locator.
+Trace each added sentence to Jira, a comment, implementation code, or official upstream docs.
+Keep every claim in the exact scenario its source demonstrates. Do not apply a full-restore
+example to a selective restore. When the source enumerates affected items and exclusions, name
+them explicitly. Use MongoDB terms such as UUID, namespace, and primary shard. Omit internal
+function names and phases when they change nothing for the reader. In each warning say what
+happens, why, and what the reader should do.
+
+## Checks from PCSM human reviews
+
+- Verify when behavior occurs. Distinguish process startup, command or API acknowledgment,
+  initial clone, event replay, HA failover and durable completion. When a request can return
+  before the operation succeeds, show the status field or log that confirms the outcome.
+- For recovery and upgrades, verify when to stop every instance including standbys, when to
+  reset, when to restart the server, which run options to retain, and what happens to stored
+  progress and destination data. A new run with swapped connections is not reverse replication.
+  Cross-check upgrade steps in the release notes, upgrade guide, HA and troubleshooting.
+- For namespace changes, trace the exact affected objects by filter, mapping, policy and phase.
+  Check both what matches an event and what the resulting operation touches, including data
+  outside the filter. State when an in-flight operation survives failover if the evidence shows it.
+- For authentication and compatibility, distinguish MongoDB commands from authorization actions.
+  Verify the connection endpoint and minimum privileges for each topology and source or target.
+  Keep the approved setup example concise. Do not broaden a role to make a command work.
+  Distinguish binary compatibility and minimum patch versions from FCV checks.
+- Keep CLI and HTTP examples equivalent in scope. Preserve filters and other run options in
+  recovery examples. Mark an unfiltered example as such when copying it would widen the run.
+  Quote literal MongoDB URIs and URI placeholders. Use a complete JSON document and verify
+  response samples against a single release revision, including field names, types, nesting,
+  and whether a field is present in idle, active, mapped, or unmapped responses.
+- Use an informational note for a protective early failure. Reserve warnings for material
+  consequences such as data loss. Check admonition indentation and keep procedural detail in
+  the task guide, with concise release notes linking to it.
+- After checking technical accuracy, read the changed prose as a task the reader needs to
+  complete. Name the actor. Start instructions with a direct verb and put the condition next
+  to the action it qualifies. Cut generic lead-ins, restatements of headings, and explanations
+  of what a command already makes clear. Use separate sentences when outcomes differ.
+  Keep precise terms and qualifiers during this edit. Follow the surrounding guide's voice.
+
+Before returning, check for lone subheadings and align headings with their siblings. Search the
+documentation index and supplied pages for stale or incomplete limitations, feature, and reference
+pages. List in `related_pages` any specific follow-up outside the edits, with its repository path
+and what needs checking. Return the doc edits, one claim-to-source entry for each distinct claim
+using an exact URL from allowed_claim_sources and a precise locator, and focused developer
+questions in `clarifications`. Leave the questions list empty when there are none. Keep unsupported
+claims out of the draft. Review task flow, relative links and accidental changes before returning.
 Use comment IDs, review IDs, file paths and test names in the locator, not as alternative source URLs.
 Keep the PR description short: the reader's problem and resulting behavior, plus that source map.
 Do not include logs, credentials, internal setup instructions or a routine validation checklist.
