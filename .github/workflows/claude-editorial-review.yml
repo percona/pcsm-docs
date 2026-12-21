@@ -1,4 +1,5 @@
 name: Claude editorial review
+run-name: Source review test on PCSM draft 162
 
 on:
   workflow_dispatch:
@@ -29,39 +30,19 @@ concurrency:
 
 jobs:
   review:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/test/pcsm-grounded-claude-review-162' && inputs.pr_number == '162' && inputs.expected_head == ''
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Create a repository-scoped token for editorial commits
-        id: editorial-app
-        if: ${{ inputs.expected_head != '' }}
-        continue-on-error: true
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ vars.PCSM_DOCS_APP_ID }}
-          private-key: ${{ secrets.PCSM_DOCS_APP_PRIVATE_KEY }}
-          owner: percona
-          repositories: pcsm-docs
-          permission-contents: write
-      - name: Install pinned Vale CLI for automatic application
-        if: ${{ steps.editorial-app.outputs.token != '' }}
-        continue-on-error: true
-        run: |
-          go install github.com/vale-cli/vale/v3/cmd/vale@v3.24.0
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Wait for PR checks, review documentation, and update the comment
         env:
           PR_NUMBER: ${{ inputs.pr_number }}
           GH_TOKEN: ${{ github.token }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          EDITORIAL_EXPECTED_HEAD: ${{ inputs.expected_head }}
-          EDITORIAL_SOURCE_REVIEW: ${{ inputs.source_review }}
-          EDITORIAL_WRITE_TOKEN: ${{ steps.editorial-app.outputs.token }}
-          EDITORIAL_APP_SLUG: ${{ steps.editorial-app.outputs.app-slug }}
+          EDITORIAL_SOURCE_REVIEW: "true"
           JIRA_EMAIL: ${{ secrets.PCSM_JIRA_EMAIL }}
           JIRA_API_TOKEN: ${{ secrets.PCSM_JIRA_API_TOKEN }}
           PCSM_SOURCE_TOKEN: ${{ secrets.PCSM_SOURCE_TOKEN }}
