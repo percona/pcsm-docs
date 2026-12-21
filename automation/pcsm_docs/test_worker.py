@@ -318,6 +318,49 @@ class Guards(unittest.TestCase):
             with self.assertRaisesRegex(w.Blocked, 'without verified canonical evidence'):
                 w.coverage_gaps(files, audit, proposal, {source})
 
+    def test_coverage_repairs_a_verified_gap_on_a_related_page(self):
+        path = 'docs/start.md'
+        related = 'docs/limitations.md'
+        source = 'https://evidence.example'
+        hunk = '@@ -1 +1 @@\n-check on resume\n+check only at process startup'
+        files = {path: 'Old text.', related: 'Check on resume.'}
+        evidence = {'jira': {}, 'documentation': {path: files[path]}, 'implementation_prs': [
+            {'pr': {'html_url': source}, 'files': [{'filename': 'start.go', 'patch': hunk}]}]}
+        proposal = self.proposal()
+        proposal['related_pages'] = [{'path': related, 'reason': 'Check when validation runs.'}]
+        gap = {'path': related, 'source': source, 'quote': '+check only at process startup',
+               'gap': 'The release page gives the wrong validation timing.'}
+        corrected = copy.deepcopy(proposal)
+        corrected['edits'].append({'path': related, 'old': files[related],
+                                   'new': 'Check only at process startup.'})
+        corrected['related_pages'] = []
+
+        with patch.object(w, 'model_response', side_effect=[{'gaps': [gap]}, corrected, {'gaps': []}]) as model:
+            reviewed = w.review_draft_coverage(files, evidence, proposal, {source})
+
+        self.assertEqual(w.apply_edits(files, reviewed, {source}),
+                         {path: 'New text.', related: 'Check only at process startup.'})
+        first, repair, final = (call.args[0] for call in model.call_args_list)
+        self.assertEqual(first['documentation_after_edits'][related], files[related])
+        self.assertEqual(repair['sources']['documentation'][related], files[related])
+        self.assertEqual(final['documentation_after_edits'][related], 'Check only at process startup.')
+
+    def test_coverage_leaves_an_accurate_followup_page_unchanged(self):
+        path = 'docs/start.md'
+        related = 'docs/limitations.md'
+        source = 'https://evidence.example'
+        hunk = '@@ -1 +1 @@\n-check on resume\n+check only at process startup'
+        files = {path: 'Old text.', related: 'Check only at process startup.'}
+        evidence = {'jira': {}, 'documentation': {path: files[path]}, 'implementation_prs': [
+            {'pr': {'html_url': source}, 'files': [{'filename': 'start.go', 'patch': hunk}]}]}
+        proposal = self.proposal()
+        proposal['related_pages'] = [{'path': related, 'reason': 'Check when validation runs.'}]
+        with patch.object(w, 'model_response', return_value={'gaps': []}) as model:
+            reviewed = w.review_draft_coverage(files, evidence, proposal, {source})
+        self.assertEqual(w.apply_edits(files, reviewed, {source}), {path: 'New text.'})
+        model.assert_called_once()
+        self.assertEqual(model.call_args.args[0]['documentation_after_edits'][related], files[related])
+
     def test_apply_preserves_unrelated_text(self):
         files = {'docs/start.md': '# Title\nOld text.\nUntouched.\n'}
         result = w.apply_edits(files, self.proposal(), {'https://evidence.example'})
