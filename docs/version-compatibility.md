@@ -26,21 +26,42 @@ Use only the version combinations listed as supported in the table above. Unsupp
 
 ## Feature compatibility version (FCV)
 
-!!! admonition "Version added: 1.2.0"
+{{pcsm.short}} checks the FCV of both deployments when each process starts. The account that {{pcsm.short}} uses on each deployment needs the privilege for that deployment’s topology:
 
-PCSM checks the FCV of both clusters when each PCSM process starts. To check FCV on a self-managed deployment:
+| Deployment | Required FCV read privilege | Built-in roles that grant this privilege |
+|------------|-----------------------------|------------------------------------------|
+| Replica set | `getParameter` action on the cluster resource | `clusterMonitor`, `backup`, `restore`, `clusterAdmin`, `root` |
+| Sharded cluster through `mongos` | `find` on `admin.system.version` | `backup`, `restore`, `userAdminAnyDatabase`, `root` |
+
+These privileges apply to the FCV check. The account still needs the permissions for replication. `clusterMonitor` alone does not grant the required `find` privilege on a sharded cluster.
+
+{{pcsm.short}} cannot start if an FCV is unreadable, missing, or invalid. An FCV read error identifies the deployment as `source FCV` or `target FCV`. If the error reports an authorization failure, verify the account’s privilege on that deployment before you restart {{pcsm.short}}.
+
+To check FCV on a self-managed deployment:
 
 - **Replica set:** Connect to the primary and run `db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })`.
+
 - **Sharded cluster:** Connect to `mongos` and run `db.getSiblingDB("admin").getCollection("system.version").findOne({ _id: "featureCompatibilityVersion" })`.
+
+Use the collection query with every `mongos` version. The `getParameter` command through `mongos` does not reliably report the cluster FCV.
 
 To change the FCV, see [setFeatureCompatibilityVersion :octicons-link-external-16:](https://www.mongodb.com/docs/manual/reference/command/setFeatureCompatibilityVersion/){:target="_blank"} in the MongoDB documentation.
 
-- The source FCV must be equal to or lower than the target FCV. If the source FCV is higher, PCSM rejects startup with an error such as `source FCV 8.0 is higher than target FCV 7.0; replication is not supported`.
-- If the source FCV is lower than the target FCV, the FCV check passes and PCSM logs a warning. Swapping the clusters requires a new synchronization. For that run, the original target's FCV must be no higher than the original source's, and the swapped deployment and binary-version combination must also be supported.
-- PCSM rejects startup while either cluster is upgrading or downgrading its FCV. Complete the FCV change before starting PCSM. If the FCV change failed, resolve the MongoDB error and rerun `setFeatureCompatibilityVersion`.
+- The source FCV must be equal to or lower than the target FCV. For example, both deployments can run MongoDB 8.0 binaries without both deployments having FCV 8.0. With source FCV 8.0 and target FCV 7.0, {{pcsm.short}} rejects startup with this error:
+
+    ```text
+    source FCV 8.0 is higher than target FCV 7.0; replication is not supported
+    ```
+
+    Raise the target FCV to at least the source FCV before you restart {{pcsm.short}}.
+
+- When the FCV check passes, {{pcsm.short}} logs both values. Equal FCVs do not trigger an FCV warning. If the source FCV is lower, {{pcsm.short}} warns that the opposite direction fails the FCV check. Swapping the clusters requires a new synchronization. For that run, the original target's FCV must be no higher than the original source's, and the swapped deployment and binary-version combination must also be supported.
+
+- {{pcsm.short}} rejects startup during an FCV upgrade or downgrade on either deployment. The error identifies the affected deployment. The error reports the FCV and any transition values. Complete the FCV change before you start {{pcsm.short}}. If `setFeatureCompatibilityVersion` fails, resolve the MongoDB error. Rerun the command before you start {{pcsm.short}}.
+
 - PCSM compares FCV values numerically. For example, FCV 8.10 is higher than FCV 8.2.
 
-PCSM checks FCV only when a process starts. It does not recheck running processes or repeat the check when an HA standby is promoted. If a PCSM process restarts while the source FCV is higher than the target FCV, it cannot start until the target FCV catches up.
+{{pcsm.short}} checks FCV only at process startup. {{pcsm.short}} does not recheck running processes. Promotion of a standby does not trigger another check. A process cannot restart if the source FCV exceeds the target FCV. Complete the target FCV increase before you raise the source FCV.
 
 ## Limitations
 
