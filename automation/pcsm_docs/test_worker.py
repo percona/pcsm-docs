@@ -129,6 +129,16 @@ class ShellExampleValidation(unittest.TestCase):
         w.validate_examples({path: ''}, {
             path: contents.replace('<source-mongodb-uri>', "'<source-mongodb-uri>'")})
 
+    def test_pcsm_uri_with_shell_metacharacters_needs_quotes(self):
+        path = 'docs/install/start-pcsm.md'
+        uri = 'mongodb://localhost/?replicaSet=rs0&tls=true'
+        unquoted = f'```bash\n$ export PCSM_SOURCE_URI={uri}\n```'
+        quoted = unquoted.replace(uri, f"'{uri}'")
+        with self.assertRaisesRegex(w.Blocked, 'Quote literal PCSM URIs'):
+            w.validate_examples({path: ''}, {path: unquoted})
+        w.validate_examples({path: ''}, {path: quoted})
+        w.validate_examples({path: unquoted}, {path: unquoted + '\nUnrelated edit.'})
+
     def test_unchanged_examples_are_baseline_and_commands_are_never_executed(self):
         path = 'docs/start.md'
         baseline = "```bash\nexport URI=<uri>\n```\n"
@@ -284,6 +294,29 @@ class Guards(unittest.TestCase):
         return {'blocker': '', 'summary': 'Clarify timeout.',
                 'edits': [{'path': 'docs/start.md', 'old': 'Old text.', 'new': 'New text.'}],
                 'claims': [{'claim': 'Behavior', 'source': 'https://evidence.example', 'locator': 'Test timeout'}]}
+
+    def test_coverage_audit_uses_final_diff_without_a_research_summary(self):
+        path = 'docs/start.md'
+        source = 'https://evidence.example'
+        hunk = '@@ -1 +1 @@\n-acknowledge request\n+wait for completion'
+        files = {path: 'Old text.'}
+        evidence = {'jira': {}, 'documentation': files, 'implementation_prs': [
+            {'pr': {'html_url': source}, 'files': [{'filename': 'start.go', 'patch': hunk}]}]}
+        proposal = self.proposal()
+        gap = {'path': path, 'source': source, 'quote': '+wait for completion',
+               'gap': 'Describe when the operation completes.'}
+        patch_findings = w.audit_patch_findings(evidence, {source})
+        self.assertEqual(patch_findings[source][0]['quote'], hunk)
+        self.assertEqual(w.audit_patch_findings(evidence, set()), {})
+        audit = {**evidence, 'audit_patch_findings': patch_findings}
+        with patch.object(w, 'model_response', return_value={'gaps': [gap]}) as model:
+            self.assertEqual(w.coverage_gaps(files, audit, proposal, {source}), [gap])
+            self.assertEqual(model.call_args.args[0]['implementation_sources'][0]['source_findings'],
+                             patch_findings[source])
+        gap['quote'] = '+invented behavior'
+        with patch.object(w, 'model_response', return_value={'gaps': [gap]}):
+            with self.assertRaisesRegex(w.Blocked, 'without verified canonical evidence'):
+                w.coverage_gaps(files, audit, proposal, {source})
 
     def test_apply_preserves_unrelated_text(self):
         files = {'docs/start.md': '# Title\nOld text.\nUntouched.\n'}
