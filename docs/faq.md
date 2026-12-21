@@ -31,7 +31,7 @@ Yes. Sharded MongoDB clusters are supported as both sources and targets.
 
 ## Does {{pcsm.full_name}} support bidirectional sync?
 
-No. {{pcsm.full_name}} currently supports one-way synchronization only (source → target). However, you can rerun {{pcsm.full_name}} with reversed connection strings to perform the other-direction sync. In that run, the former source becomes the target and already holds the data, so [choose a collision resolution](install/usage.md#choose-a-collision-resolution) before you start.
+No. {{pcsm.full_name}} currently supports one-way synchronization only (source → target). To migrate in the opposite direction, you must start a new, independent one-way run with the connection strings reversed; this does not reverse or continue the original synchronization run. The original run's state and checkpoints cannot be reused. In the new run, the former source becomes the target and already holds the data, so [choose a collision resolution](install/usage.md#choose-a-collision-resolution) before you start.
 
 ## Is there a way to monitor sync progress?
 
