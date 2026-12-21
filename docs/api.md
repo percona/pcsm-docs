@@ -27,6 +27,7 @@ Starts the replication process.
 | `pauseOnInitialSync` | boolean | No | Set to `true` to pause replication automatically when initial sync completes. Default: `false`. Starting with version 1.2.0, {{pcsm.short}} keeps a pending pause after a restart or HA failover. See [Pause automatically after initial sync](install/usage.md#pause-automatically-after-initial-sync). |
 | `includeNamespaces` | string[] | No | List of namespaces to include in replication (for example, ["db.*", "db.collection"]) |
 | `excludeNamespaces` | string[] | No | List of namespaces to exclude from replication |
+| `nsCollisionResolution` | string | No | Sets what {{pcsm.short}} does when a target database or collection that the run needs to write to already exists. Use `failDbs` (default), `failColls`, `dropDbs`, or `dropColls`. Values are case-sensitive. The `/resume` endpoint ignores this field. Available starting with version 1.2.0. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). |
 | `cloneSkipPresplit` | boolean | No | Set to `true` to skip pre-splitting collections on the sharded target. {{pcsm.short}} still shards each collection with the source shard key. If you omit this field, {{pcsm.short}} uses the value from its startup configuration, which defaults to `false`. Available starting with version 1.1.0. See [Skip pre-splitting](sharding.md#skip-pre-splitting). |
 | `targetWriteConcern` | string | No | The write concern for data writes on the target during the initial clone and replication. Set it to `"majority"` or a positive integer from `"1"` to `"2147483647"`, passed as a string. {{pcsm.short}} rejects `"0"` and custom named write concerns. If you omit this field, {{pcsm.short}} uses `"majority"`. The `/resume` endpoint ignores this field. Available starting with version 1.1.0. See [Configure target write concern](install/usage.md#configure-target-write-concern) for usage and rollback risks. |
 | `replNumWorkers` | int | No | Controls how many concurrent replication worker goroutines PCSM uses to apply DML (insert/update/replace/delete) events to the target cluster.|
@@ -43,6 +44,7 @@ Examples:
 curl -X POST http://localhost:2242/start -d '{
     "includeNamespaces": ["dbName.*", "anotherDB.collName1", "anotherDB.collName2"],
     "excludeNamespaces": ["dbName.collName"],
+    "nsCollisionResolution": "failColls",
     "replWorkerFlushInterval": "1s",
     "replWorkerBulkQueueSize": 3
 }'
@@ -63,6 +65,7 @@ curl -X POST "http://localhost:2242/start" \
 
 - `ok`: Boolean indicating if the operation was successful.
 - `error` (optional): Error message if the operation failed.
+- A successful response means that {{pcsm.short}} accepted the run. The collision checks come later, as the initial clone begins, so check [`/status`](#get-status) for the run state and any error.
 - In HA deployments, this endpoint returns HTTP `409` with `error: "not_active"` when the request reaches a standby instance. See [HA responses](#ha-responses) for the optional `me`, `role`, and `group` fields that can also appear in this response.
 
 Example:
@@ -171,6 +174,7 @@ The following are response fields:
 |-------|------|-------------|
 | `ok` | boolean | Operation success status |
 | `state` | string | Current replication state |
+| `nsCollisionResolution` | string | Available starting with version 1.2.0. The collision resolution that the run uses. Present only when a run exists. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution). |
 | `pauseOnInitialSync` | boolean | Available starting with version 1.2.0. `true` means the automatic pause after initial sync is still pending. The field is omitted if you didn't request an automatic pause, or once {{pcsm.short}} accepts the pause. Use `state` to check whether replication is `paused`. |
 | `info` | string | Additional information about the current state|
 | `error`| string | (optional): The error message if the operation failed.
@@ -203,6 +207,7 @@ Example:
   "ok": true,
   "state": "finalized",
   "info": "Finalized",
+  "nsCollisionResolution": "failDbs",
   "lagTimeSeconds": 0,
   "eventsRead": 0,
   "eventsApplied": 0,

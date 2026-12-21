@@ -41,6 +41,8 @@ To recover PCSM, do the following:
     * Deletes the metadata collections 
     * Restores the `pcsm` service from the `failed` state
 
+    The reset doesn't remove the application data that the interrupted clone copied to the target. Starting with version 1.2.0, the next run fails by default if those target databases still exist. Clean up the target before you start, or start with `dropDbs` or `dropColls` once you know what they delete. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution).
+
 3. Restart `pcsm`
 
     ```{.bash data-prompt="$"}
@@ -53,13 +55,31 @@ To recover PCSM, do the following:
     $ pcsm start
     ```
 
+## Recover from a namespace collision
+
+A run fails with a namespace collision when the target already holds a database or collection that the run needs to write to. `pcsm status` shows `state: "failed"` and an error like this one:
+
+```{.text .no-copy}
+start clone: check target databases: namespace collision: target database "db1" already exists
+```
+
+What you do next depends on when and why the run failed:
+
+| Failure | What to do |
+|---|---|
+| Collision at start, before the clone copies data | Nothing on the target has changed. Move or drop the data that is in the way, keeping what you need, or pick another [collision resolution](install/usage.md#choose-a-collision-resolution). Then run `pcsm start` again. |
+| Collision during replication | Remove the reported target database (`failDbs`) or collection (`failColls`). Then run `pcsm resume --from-failure`, which replays the failed event. This works as long as the source oplog still covers the run's resume position. |
+| With `failColls`, a collision on an empty collection that the run created right before {{pcsm.short}} crashed | Drop that collection. Then run `pcsm resume --from-failure`. |
+| `Unauthorized` on `dropDatabase` | [Grant the `dropDatabase` privilege](install/authentication.md#grant-the-dropdatabase-privilege). Then run `pcsm start` again if the run failed at start, or `pcsm resume --from-failure` if it failed during replication. |
+| A source rename moved a collection into the namespace filter (`failDbs`, `failColls`) | A resume replays the same rename and fails again, so you need a new run. Stop every {{pcsm.short}} instance, run [`pcsm reset`](pcsm-commands.md#reset), clean up the target, restart the {{pcsm.short}} instances, and run `pcsm start` on the active instance. |
+
 ## Recover PCSM during real-time replication
 
 PCSM can successfully complete the initial data clone and then interrupt unexpectedly, during the real-time replication. The recovery steps differ depending on how PCSM stopped.
 
 ### Unexpected shutdown
 
-If PCSM exits abnormally or is stopped unexpectedly, restart the `pcsm` service. This is typically sufficient as PCSM resumes replication automatically from the last saved checkpoint.
+If PCSM exits unexpectedly, restart the service with the same PCSM version. PCSM can resume replication from the last saved checkpoint. To change versions, follow the [PCSM upgrade procedure](upgrade.md#upgrade-pcsm).
 
 !!! admonition "Version added: 1.2.0"
 
@@ -93,12 +113,13 @@ The `pcsm` process is active but the replication may fail due to a temporary con
            "error": "change replication: bulk write: server selection error: context deadline exceeded, current topology: { Type: ReplicaSetNoPrimary, Servers: [{ Addr: sandra-xps15:28017, Type:          Unknown, Last error: dial tcp 127.0.1.1:28017: connect: connection refused }, ] }",
            "state": "failed",
            "info": "Failed",
-           "eventsProcessed": 2301,
-           "lastReplicatedOpTime": "1748889570.1",
+           "nsCollisionResolution": "failDbs",
+           "lagTimeSeconds": 140,
+           "eventsRead": 2301,
+           "eventsApplied": 2301,
+           "lastReplicatedOpTime": {"ts": "1748889570.1", "isoDate": "2025-06-02T18:39:30Z"},
            "initialSync": {
-             "lagTime": 0,
-             "estimatedCloneSize": 0,
-             "clonedSize": 0,
+             "clonedSizeBytes": 0,
              "completed": true,
              "cloneCompleted": true
            }
@@ -124,13 +145,14 @@ The `pcsm` process is active but the replication may fail due to a temporary con
           "ok": true,
           "state": "running",
           "info": "Replicating Changes",
-          "lagTime": 140,
-          "eventsProcessed": 2301,
-          "lastReplicatedOpTime": "1748889570.1",
+          "nsCollisionResolution": "failDbs",
+          "lagTimeSeconds": 140,
+          "eventsRead": 2301,
+          "eventsApplied": 2301,
+          "lastReplicatedOpTime": {"ts": "1748889570.1", "isoDate": "2025-06-02T18:39:30Z"},
           "initialSync": {
-            "lagTime": 140,
-            "estimatedCloneSize": 0,
-            "clonedSize": 0,
+            "lagTimeSeconds": 140,
+            "clonedSizeBytes": 0,
             "completed": true,
             "cloneCompleted": true
           }
