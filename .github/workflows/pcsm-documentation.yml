@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - '.github/workflows/pcsm-documentation.yml'
+      - '.github/workflows/claude-editorial-review.yml'
+      - '.github/scripts/claude_editorial_review.py'
       - 'automation/pcsm_docs/**'
   workflow_dispatch:
     inputs:
@@ -70,6 +72,8 @@ jobs:
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    outputs:
+      editorial_prs: ${{ steps.publish.outputs.editorial_prs }}
     steps:
       - name: Require explicit activation
         env:
@@ -100,6 +104,7 @@ jobs:
           owner: percona
           repositories: pcsm-docs
       - name: Research, draft, validate, and publish
+        id: publish
         env:
           PCSM_EVENT_JSON: ${{ inputs.event_json }}
           PCSM_DOCS_ENABLED: ${{ vars.PCSM_DOCS_ENABLED }}
@@ -113,3 +118,33 @@ jobs:
           PCSM_SOURCE_TOKEN: ${{ secrets.PCSM_SOURCE_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.PCSM_OPENAI_API_KEY }}
         run: python automation/pcsm_docs/worker.py "$PCSM_MODE"
+
+  queue-editorial-review:
+    needs: process
+    if: needs.process.result == 'success' && needs.process.outputs.editorial_prs != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write
+    steps:
+      - name: Queue Claude review for published drafts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBERS: ${{ needs.process.outputs.editorial_prs }}
+        shell: bash
+        run: |
+          read -r -a drafts <<< "$PR_NUMBERS"
+          result=0
+          for pr in "${drafts[@]}"; do
+            if ! [[ "$pr" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::warning::Invalid documentation draft number. Editorial review was not queued."
+              result=1
+              continue
+            fi
+            if ! gh workflow run claude-editorial-review.yml --repo "$GITHUB_REPOSITORY" --ref main -f "pr_number=$pr"; then
+              echo "::warning::Could not queue Claude review for PR #$pr. The draft and Jira backlink are available."
+              result=1
+            fi
+          done
+          exit "$result"

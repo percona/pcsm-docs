@@ -3141,6 +3141,19 @@ def add_source_change_question(proposal):
     merge_worker_clarifications(proposal, [question])
 
 
+def report_editorial_drafts(*drafts):
+    """Pass verified draft numbers to the separate editorial dispatch job."""
+    path = os.environ.get('GITHUB_OUTPUT')
+    numbers = [draft['number'] for draft in drafts if draft and type(draft.get('number')) is int
+               and draft['number'] > 0]
+    if path and numbers:
+        try:
+            with open(path, 'a', encoding='utf-8') as output:
+                output.write('editorial_prs=' + ' '.join(map(str, numbers)) + '\n')
+        except OSError:
+            print('::warning::Could not queue Claude editorial review. The drafts are available.')
+
+
 def process(event):
     if required('PCSM_DOCS_ENABLED') != 'true':
         raise Blocked('Processing is disabled.')
@@ -3268,6 +3281,8 @@ def process(event):
         phase = 'lock release'
         release_lock(lock, lock_sha)
         job_summary('Documentation processing completed: ' + pr['html_url'])
+        if not existing_unmerged_pr and state.data['stages'].get('publication') == 'verified' and pr.get('draft'):
+            report_editorial_drafts(pr, continuation)
         return state.data
     except Exception as exc:
         if completion_persisted:

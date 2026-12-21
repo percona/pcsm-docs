@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -10,6 +11,9 @@ from urllib.request import Request, urlopen
 
 COMMENT_MARKER = "<!-- pcsm-claude-editorial-review -->"
 MAX_PATCH_BYTES = 60_000
+CHECKS_GRACE_SECONDS = 45
+CHECKS_TIMEOUT_SECONDS = 480
+CHECKS_POLL_SECONDS = 15
 STYLE_GUIDE = Path("automation/pcsm_docs/revision-style.txt")
 SYSTEM_PROMPT = """Review the added and edited prose in a documentation PR.
 Use the repository's style guidance below for editorial criteria. Return Markdown
@@ -117,12 +121,52 @@ def publish_comment(number, commit_sha, feedback):
     print("Posted the editorial review comment.")
 
 
+def check_run_conclusions(commit_sha):
+    for page in range(1, 11):
+        data = github(f"commits/{commit_sha}/check-runs?filter=latest&per_page=100&page={page}")
+        checks = data["check_runs"]
+        for check in checks:
+            yield check["conclusion"] if check["status"] == "completed" else None
+        if page * 100 >= data["total_count"]:
+            return
+    raise RuntimeError("Could not verify every PR check within the review limit.")
+
+
+def wait_for_pr_checks(commit_sha):
+    """Allow time for checks to register, then require all reported checks to pass."""
+    started = time.monotonic()
+    while True:
+        checks = list(check_run_conclusions(commit_sha))
+        status = github(f"commits/{commit_sha}/status")
+        if any(value not in {None, "success", "neutral", "skipped"} for value in checks):
+            raise RuntimeError("Claude review was skipped because a PR check did not pass.")
+        if status["total_count"] and status["state"] not in {"success", "pending"}:
+            raise RuntimeError("Claude review was skipped because a commit status did not pass.")
+        elapsed = time.monotonic() - started
+        if elapsed >= CHECKS_GRACE_SECONDS and None not in checks and (
+            not status["total_count"] or status["state"] == "success"
+        ):
+            return
+        if elapsed >= CHECKS_TIMEOUT_SECONDS:
+            raise RuntimeError("Claude review was skipped because PR checks are still pending.")
+        time.sleep(CHECKS_POLL_SECONDS)
+
+
+def same_draft(current, original):
+    return (current["state"] == "open" and current["draft"]
+            and current["head"]["sha"] == original["head"]["sha"]
+            and current["base"]["sha"] == original["base"]["sha"])
+
+
 def review(number):
     if not re.fullmatch(r"[1-9][0-9]*", number):
         raise RuntimeError("Enter a positive whole PR number without leading zeros.")
     pr = github(f"pulls/{number}")
     if pr["state"] != "open" or not pr["draft"]:
         raise RuntimeError("Choose an open draft pull request.")
+    wait_for_pr_checks(pr["head"]["sha"])
+    if not same_draft(github(f"pulls/{number}"), pr):
+        raise RuntimeError("The draft changed while checks were running. Run the workflow again.")
     files = list(github_pages(f"pulls/{number}/files"))
     if len(files) != pr["changed_files"]:
         raise RuntimeError("GitHub did not return the full list of changed files.")
@@ -132,12 +176,7 @@ def review(number):
         return
     feedback = editorial_feedback(patches)
     current = github(f"pulls/{number}")
-    if (
-        current["state"] != "open"
-        or not current["draft"]
-        or current["head"]["sha"] != pr["head"]["sha"]
-        or current["base"]["sha"] != pr["base"]["sha"]
-    ):
+    if not same_draft(current, pr):
         raise RuntimeError("The draft changed during the review. Run the workflow again.")
     publish_comment(number, pr["head"]["sha"], feedback)
 
