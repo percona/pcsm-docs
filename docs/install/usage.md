@@ -48,7 +48,7 @@ Then it uses [change streams :octicons-link-external-16:](https://www.mongodb.co
 
 A namespace collision happens when a run is about to write to a target database or collection that already exists and that the run didn't create. Choose whether the run should fail on a collision or drop the existing database or collection and continue.
 
-Earlier versions always dropped and recreated the selected collections. Starting with version 1.2.0, the run fails by default, so existing target data stays safe unless you choose otherwise.
+Earlier versions dropped and recreated the selected target collections during the initial clone. Starting with version 1.2.0, the default `failDbs` resolution stops the run before the clone copies any data if an occupied target database would cause a collision. To restore the earlier overwrite behavior, start the run with `--ns-collision-resolution=dropColls`.
 
 To set the resolution, pass `--ns-collision-resolution` to `pcsm start` or set `nsCollisionResolution` in the `/start` request body. The following examples use `failColls`:
 
