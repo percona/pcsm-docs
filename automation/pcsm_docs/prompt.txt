@@ -148,6 +148,36 @@ them explicitly. Use MongoDB terms such as UUID, namespace, and primary shard. O
 function names and phases when they change nothing for the reader. In each warning say what
 happens, why, and what the reader should do.
 
+## Checks from PCSM human reviews
+
+- Verify when behavior occurs. Distinguish process startup, command or API acknowledgment,
+  initial clone, event replay, HA failover and durable completion. When a request can return
+  before the operation succeeds, show the status field or log that confirms the outcome.
+- For recovery and upgrades, verify when to stop every instance including standbys, when to
+  reset, when to restart the server, which run options to retain, and what happens to stored
+  progress and destination data. A new run with swapped connections is not reverse replication.
+  Cross-check upgrade steps in the release notes, upgrade guide, HA and troubleshooting.
+- For namespace changes, trace the exact affected objects by filter, mapping, policy and phase.
+  Check both what matches an event and what the resulting operation touches, including data
+  outside the filter. State when an in-flight operation survives failover if the evidence shows it.
+- For authentication and compatibility, distinguish MongoDB commands from authorization actions.
+  Verify the connection endpoint and minimum privileges for each topology and source or target.
+  Keep the approved setup example concise. Do not broaden a role to make a command work.
+  Distinguish binary compatibility and minimum patch versions from FCV checks.
+- Keep CLI and HTTP examples equivalent in scope. Preserve filters and other run options in
+  recovery examples. Mark an unfiltered example as such when copying it would widen the run.
+  Quote literal MongoDB URIs and URI placeholders. Use a complete JSON document and verify
+  response samples against a single release revision, including field names, types, nesting,
+  and whether a field is present in idle, active, mapped, or unmapped responses.
+- Use an informational note for a protective early failure. Reserve warnings for material
+  consequences such as data loss. Check admonition indentation and keep procedural detail in
+  the task guide, with concise release notes linking to it.
+- After checking technical accuracy, read the changed prose as a task the reader needs to
+  complete. Name the actor. Start instructions with a direct verb and put the condition next
+  to the action it qualifies. Cut generic lead-ins, restatements of headings, and explanations
+  of what a command already makes clear. Use separate sentences when outcomes differ.
+  Keep precise terms and qualifiers during this edit. Follow the surrounding guide's voice.
+
 Before returning, check for lone subheadings and align headings with their siblings. Search the
 documentation index and supplied pages for stale or incomplete limitations, feature, and reference
 pages. List in `related_pages` any specific follow-up outside the edits, with its repository path
