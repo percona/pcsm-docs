@@ -138,22 +138,32 @@ def check_run_conclusions(commit_sha):
     raise RuntimeError("Could not verify every PR check within the review limit.")
 
 
-def wait_for_pr_checks(commit_sha):
+def wait_for_pr_checks(number, original):
     """Allow time for checks to register, then require all reported checks to pass."""
     started = time.monotonic()
+    merge_sha = None
+    checks_started = started
     while True:
-        checks = list(check_run_conclusions(commit_sha))
-        status = github(f"commits/{commit_sha}/status")
+        current = github(f"pulls/{number}")
+        if not same_draft(current, original):
+            raise RuntimeError("The draft changed while checks were running. Run the workflow again.")
+        current_merge_sha = current.get("merge_commit_sha") if current.get("mergeable") is True else None
+        if current_merge_sha != merge_sha:
+            merge_sha = current_merge_sha
+            checks_started = time.monotonic()
+        commits = {original["head"]["sha"], merge_sha} if merge_sha else set()
+        checks = [check for sha in commits for check in check_run_conclusions(sha)]
+        statuses = [github(f"commits/{sha}/status") for sha in commits]
         if any(value not in {None, "success", "neutral", "skipped"} for value in checks):
             raise RuntimeError("Claude review was skipped because a PR check did not pass.")
-        if status["total_count"] and status["state"] not in {"success", "pending"}:
+        if any(status["total_count"] and status["state"] not in {"success", "pending"} for status in statuses):
             raise RuntimeError("Claude review was skipped because a commit status did not pass.")
-        elapsed = time.monotonic() - started
-        if elapsed >= CHECKS_GRACE_SECONDS and None not in checks and (
-            not status["total_count"] or status["state"] == "success"
+        now = time.monotonic()
+        if merge_sha and now - checks_started >= CHECKS_GRACE_SECONDS and None not in checks and all(
+            not status["total_count"] or status["state"] == "success" for status in statuses
         ):
-            return
-        if elapsed >= CHECKS_TIMEOUT_SECONDS:
+            return merge_sha
+        if now - started >= CHECKS_TIMEOUT_SECONDS:
             raise RuntimeError("Claude review was skipped because PR checks are still pending.")
         time.sleep(CHECKS_POLL_SECONDS)
 
@@ -170,8 +180,10 @@ def review(number):
     pr = github(f"pulls/{number}")
     if pr["state"] != "open" or not pr["draft"]:
         raise RuntimeError("Choose an open draft pull request.")
-    wait_for_pr_checks(pr["head"]["sha"])
-    if not same_draft(github(f"pulls/{number}"), pr):
+    merge_sha = wait_for_pr_checks(number, pr)
+    current = github(f"pulls/{number}")
+    if (not same_draft(current, pr) or current.get("mergeable") is not True
+            or current.get("merge_commit_sha") != merge_sha):
         raise RuntimeError("The draft changed while checks were running. Run the workflow again.")
     files = list(github_pages(f"pulls/{number}/files"))
     if len(files) != pr["changed_files"]:
@@ -182,7 +194,8 @@ def review(number):
         return
     feedback = editorial_feedback(patches)
     current = github(f"pulls/{number}")
-    if not same_draft(current, pr):
+    if (not same_draft(current, pr) or current.get("mergeable") is not True
+            or current.get("merge_commit_sha") != merge_sha):
         raise RuntimeError("The draft changed during the review. Run the workflow again.")
     publish_comment(number, pr["head"]["sha"], feedback)
 
