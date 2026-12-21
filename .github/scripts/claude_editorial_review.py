@@ -125,7 +125,13 @@ def check_run_conclusions(commit_sha):
     for page in range(1, 11):
         data = github(f"commits/{commit_sha}/check-runs?filter=latest&per_page=100&page={page}")
         checks = data["check_runs"]
+        current_run_url = (
+            f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+            f"/actions/runs/{os.environ['GITHUB_RUN_ID']}/"
+        )
         for check in checks:
+            if (check.get("details_url") or "").startswith(current_run_url):
+                continue
             yield check["conclusion"] if check["status"] == "completed" else None
         if page * 100 >= data["total_count"]:
             return
