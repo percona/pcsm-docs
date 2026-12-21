@@ -7,6 +7,15 @@ on:
         description: Open draft documentation PR number
         required: true
         type: string
+      expected_head:
+        description: Original commit of a newly published standalone automation draft
+        required: false
+        type: string
+      source_review:
+        description: Review against Jira and implementation evidence without requiring automatic edits
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -22,14 +31,38 @@ jobs:
   review:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Create a repository-scoped token for editorial commits
+        id: editorial-app
+        if: ${{ inputs.expected_head != '' }}
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.PCSM_DOCS_APP_ID }}
+          private-key: ${{ secrets.PCSM_DOCS_APP_PRIVATE_KEY }}
+          owner: percona
+          repositories: pcsm-docs
+          permission-contents: write
+      - name: Install pinned Vale CLI for automatic application
+        if: ${{ steps.editorial-app.outputs.token != '' }}
+        continue-on-error: true
+        run: |
+          go install github.com/vale-cli/vale/v3/cmd/vale@v3.24.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Wait for PR checks, review documentation, and update the comment
         env:
           PR_NUMBER: ${{ inputs.pr_number }}
           GH_TOKEN: ${{ github.token }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          EDITORIAL_EXPECTED_HEAD: ${{ inputs.expected_head }}
+          EDITORIAL_SOURCE_REVIEW: ${{ inputs.source_review }}
+          EDITORIAL_WRITE_TOKEN: ${{ steps.editorial-app.outputs.token }}
+          EDITORIAL_APP_SLUG: ${{ steps.editorial-app.outputs.app-slug }}
+          JIRA_EMAIL: ${{ secrets.PCSM_JIRA_EMAIL }}
+          JIRA_API_TOKEN: ${{ secrets.PCSM_JIRA_API_TOKEN }}
+          PCSM_SOURCE_TOKEN: ${{ secrets.PCSM_SOURCE_TOKEN }}
         run: python3 .github/scripts/claude_editorial_review.py

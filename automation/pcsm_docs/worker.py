@@ -2410,6 +2410,120 @@ def validate_rendered_links(baseline, updated):
         raise Blocked(f'The rendered docs contain {len(new_defects)} new broken relative links or anchors.')
 
 
+# Keep automatic edits to mechanical wording changes that preserve instructions.
+EDITORIAL_WORDING = {
+    'in order to': 'to',
+    'prior to': 'before',
+    'subsequent to': 'after',
+    'at this point in time': 'now',
+    'in the event that': 'if',
+    'due to the fact that': 'because',
+    'with the exception of': 'except for',
+    'make sure that': 'make sure',
+}
+EDITORIAL_PHRASE = re.compile(
+    r'\b(?:' + '|'.join(map(re.escape, EDITORIAL_WORDING)) + r')\b', re.IGNORECASE
+)
+
+
+
+def editorial_wording(text, added_lines):
+    """Offer mechanical edits in standalone prose added by the draft."""
+    lines = text.splitlines()
+    fence = None
+    front_matter = bool(lines and lines[0] == '---')
+    for number, line in enumerate(lines, 1):
+        if front_matter:
+            if number > 1 and line == '---':
+                front_matter = False
+            continue
+        marker = re.match(r'^ {0,3}(\x60{3,}|~{3,})(.*)$', line)
+        if fence:
+            if (marker and marker[1][0] == fence[0] and len(marker[1]) >= len(fence)
+                    and not marker[2].strip()):
+                fence = None
+            continue
+        if marker:
+            fence = marker[1]
+            continue
+        if (number not in added_lines or not re.fullmatch(r"[A-Za-z][A-Za-z ,'’().?!;-]*", line)
+                or line.endswith('  ')
+                or (number > 1 and lines[number - 2].strip())
+                or (number < len(lines) and lines[number].strip())):
+            continue
+
+        def shorten(match):
+            original = match[0]
+            replacement = EDITORIAL_WORDING[original.lower()]
+            if original.islower():
+                return replacement
+            if original == original.capitalize():
+                return replacement.capitalize()
+            return original
+
+        revised = EDITORIAL_PHRASE.sub(shorten, line)
+        if revised != line:
+            yield number, line, revised
+
+
+def editorial_sources(key, release, checkout, changed_paths):
+    """Reload the Jira and public implementation evidence for the reviewed draft."""
+    if not re.fullmatch(r'PCSM-[1-9][0-9]*', key):
+        raise Blocked('Invalid editorial Jira key.')
+    issue = jira(f'/rest/api/3/issue/{key}?fields=summary,description,fixVersions,customfield_10000')
+    versions = issue.get('fields', {}).get('fixVersions', [])
+    if issue.get('key') != key or [version.get('name') for version in versions] != [release]:
+        raise Blocked('The Jira ticket does not match the draft release.')
+    evidence = collect_sources({'issue': issue, 'release': release, 'base': release})
+    if evidence['development_pr_gap'] or evidence['source_changed_during_collection']:
+        raise Blocked('The Jira or implementation evidence is incomplete.')
+    files = {str(p.relative_to(checkout)): p.read_text() for p in (checkout / 'docs').rglob('*.md')
+             if p.is_file() and p.resolve() == p}
+    if not set(changed_paths) <= files.keys():
+        raise Blocked('Existing documentation for the draft paths was not found.')
+    existing = {path: files[path] for path in changed_paths}
+    select_documentation(files, evidence, existing)
+    evidence['existing_documentation'] = existing
+
+    # Also follow official upstream references in the existing pages under review.
+    source_issue = {'fields': {'description': '\n'.join(existing[path] for path in changed_paths)}}
+    upstream = {item['url']: item for item in
+                evidence['upstream_references'] + collect_upstream_references(source_issue, [])
+                if item.get('url') and approved_upstream_url(urlsplit(item['url']))}
+    if any(not item.get('available') for item in upstream.values()):
+        raise Blocked('An official upstream reference was inaccessible.')
+    evidence['upstream_references'] = list(upstream.values())
+
+    # Keep exact implementation patches and reviewer text. Remove account metadata
+    # and unrelated API fields before sending the evidence to the editor.
+    for source in evidence['implementation_prs']:
+        pr = source['pr']
+        revision = pr.get('merge_commit_sha') if pr.get('merged') else (pr.get('head') or {}).get('sha')
+        if not re.fullmatch(r'[0-9a-f]{40}', revision or ''):
+            raise Blocked('An implementation PR has no verified revision.')
+        source['pr'] = {field: pr.get(field) for field in ('html_url', 'title', 'body', 'merged')}
+        source['pr']['revision'] = revision
+        source['files'] = [{field: item.get(field) for field in ('filename', 'status', 'patch')}
+                           for item in source['files']]
+        for category in ('discussion', 'reviews', 'inline_comments'):
+            source[category] = [{field: item.get(field) for field in ('id', 'html_url', 'path', 'line', 'body')}
+                                for item in source.get(category, [])]
+    for comment in evidence['jira']['comments']:
+        comment.pop('author', None)
+    return evidence
+
+
+def validate_editorial_wording(checkout, changes, root):
+    """Reuse worker validation before committing post-review wording edits."""
+    originals = {path: (checkout / path).read_text() for path in changes}
+    validate_examples(originals, changes)
+    image = build_image(checkout, root)
+    build_docs(checkout, root / 'baseline', image)
+    validate_changed_markdown(checkout, changes)
+    build_docs(checkout, root / 'revised', image)
+    validate_rendered_links(root / 'baseline', root / 'revised')
+
+
 def audit_patch_findings(evidence, sources):
     # Reuse exact diff hunks when a small PR did not need research summarization.
     remaining = min(24_000, MAX_MODEL_INPUT_CHARS // 20)
@@ -3140,19 +3254,22 @@ def add_source_change_question(proposal):
                 'Do its new changes alter documented behavior?')
     merge_worker_clarifications(proposal, [question])
 
-
 def report_editorial_drafts(*drafts):
-    """Pass verified draft numbers to the separate editorial dispatch job."""
+    """Pass verified draft numbers and, for a standalone draft, its original head."""
     path = os.environ.get('GITHUB_OUTPUT')
-    numbers = [draft['number'] for draft in drafts if draft and type(draft.get('number')) is int
-               and draft['number'] > 0]
-    if path and numbers:
+    verified = [draft for draft in drafts if draft and type(draft.get('number')) is int
+                and draft['number'] > 0]
+    entries = [str(draft['number']) for draft in verified]
+    if len(verified) == 1:
+        sha = (verified[0].get('head') or {}).get('sha', '')
+        if isinstance(sha, str) and re.fullmatch(r'[0-9a-f]{40}', sha):
+            entries[0] += ':' + sha
+    if path and entries:
         try:
             with open(path, 'a', encoding='utf-8') as output:
-                output.write('editorial_prs=' + ' '.join(map(str, numbers)) + '\n')
+                output.write('editorial_prs=' + ' '.join(entries) + '\n')
         except OSError:
             print('::warning::Could not queue Claude editorial review. The drafts are available.')
-
 
 def process(event):
     if required('PCSM_DOCS_ENABLED') != 'true':
