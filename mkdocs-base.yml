@@ -191,6 +191,7 @@ nav:
   - Use PCSM: 
     - Usage: install/usage.md
     - Replicate from one source to multiple targets: multiple-targets.md
+    - Namespace mapping: namespace-mapping.md
     - High availability: high-availability.md
     - Cross-version replication: version-compatibility.md  
     - pqs.md 
