@@ -13,12 +13,13 @@ This page lists known limitations for using {{pcsm.full_name}} (PCSM).
 
 ## Cross-version replication
 
-- **Feature Compatibility Version (FCV) is not automatically checked between your source and target clusters**
+-  **FCV is checked only at startup**
 
-    PCSM does not automatically check the Feature Compatibility Version (FCV) between your source and target clusters. Because an incompatible FCV might cause replication failures, it is important to perform this check manually before you begin:
+    !!! admonition "Version added: 1.2.0"
+        
+    Each PCSM process checks the FCV on both clusters at startup. PCSM does not recheck FCV while a process is running or when an HA standby is promoted.
 
-    Confirm the FCV for both your source and target clusters.
-    Ensure the target cluster's FCV is equal to or higher than the source cluster's FCV.
+    For a planned FCV increase on both clusters, raise the target FCV first. PCSM cannot start if the source FCV is higher than the target FCV or if either cluster is changing its FCV. This startup rule does not change the [limitations on upgrades during a sync](#other). See [FCV compatibility](version-compatibility.md#feature-compatibility-version-fcv).
 
 - **Downgrade replication is not supported**
 
@@ -64,11 +65,22 @@ After the source cluster becomes unavailable, finalization cannot guarantee that
 
 For prerequisites and checks, see [Finalize after losing the source cluster](install/usage.md#finalize-after-losing-the-source-cluster).
 
+## Collection renames during the initial clone
+
+If applications [rename collections :octicons-link-external-16:](https://www.mongodb.com/docs/manual/reference/command/renameCollection/){:target="_blank"} on the source while the initial clone is running, the target can end up with stale collections:
+
+* A copy of a collection can stay on the target under its old name.
+* A later rename that reuses that old name can overwrite the copy.
+* A collection that a rename with `dropTarget` replaced on the source can stay on the target.
+
+This applies to every [collision resolution](install/usage.md#choose-a-collision-resolution). If collections were renamed during the clone, compare the collection names on the source and target before the cutover.
+
 ## Other
 
 The following limitations apply:
 
-* You cannot resume the clone phase after it fails. Resolve the issue and start a new synchronization run from the beginning.
+* You cannot resume the clone phase after it fails. Resolve the issue and start a new synchronization run from the beginning. The data that the failed clone copied stays on the target, so [choose a collision resolution](install/usage.md#choose-a-collision-resolution) for the new run or clean up the target first.
+* Starting with version 1.2.0, schema changes such as a create, drop, rename, or index build take longer to replicate, because {{pcsm.short}} saves a checkpoint before and after each one. Expect slower replication for workloads with frequent `$out`, index builds, or collection creation.
 * Arbitrary database upgrades during a sync are not supported. For supported staged upgrades from lower to higher MongoDB major versions, follow the cross-version replication procedure.
 * Reverse synchronization, from the target cluster back to the source, is not supported.
 * External authentication through Kerberos, LDAP, and AWS IAM is not supported.
