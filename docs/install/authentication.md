@@ -33,6 +33,17 @@ You need to create users in both source and target clusters. You will use these 
       });
     ```
 
+## Privileges for Feature Compatibility Version (FCV) validation
+
+!!! admonition "Version added: 1.2.0"
+
+PCSM reads the FCV of the source and target clusters when it starts. The roles in the examples above already allow this. If you use custom roles, grant the following:
+
+- **Replica sets:** the `getParameter` action on the cluster.
+- **Sharded clusters:** the `find` action on the `admin.system.version` collection.
+
+Without these privileges, PCSM cannot start and reports an authorization error.
+
 ## Set MongoDB connection string URI
 
 {{pcsm.full_name}} authenticates in source and target clusters using the MongoDB Connection string URI. It has the following format:

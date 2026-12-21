@@ -4,6 +4,8 @@
 
     Starting with version 0.7.0, Percona Link for MongoDB has been rebranded as Percona ClusterSync for MongoDB. Any mentions of Percona Link for MongoDB in earlier release notes now refer to this product.
 
+* [Percona ClusterSync for MongoDB 1.2.0 ({{date.v1_2_0}})](release-notes/1.2.0.md)
+
 * [{{ pcsm.full_name }} 1.1.1 ({{ date.v1_1_1 }})](release-notes/1.1.1.md)
 
 * [{{ pcsm.full_name }} 1.1.0 ({{ date.v1_1_0 }})](release-notes/1.1.0.md)

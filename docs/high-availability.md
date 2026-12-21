@@ -62,6 +62,12 @@ The default timings are:
 
 If the active instance stops unexpectedly, a standby can take over after the lease expires and continue replication from the latest checkpoint.
 
+!!! admonition "Version added: 1.2.0"
+
+After a restart or HA failover, PCSM restores the run's clone and replication tuning, bulk write mode, and any pending [`pauseOnInitialSync`](install/usage.md#pause-automatically-after-initial-sync) request. Startup flags and environment variables on the recovering instance don't override these saved settings, so they stay fixed for the run. To change them, you have to abandon the run: stop all PCSM instances, [reset PCSM state](#reset-ha-state), restart PCSM, and start a new run with the settings you want. The new run clones the data again from scratch. The reset doesn't remove the data the earlier run copied, and a new run fails if a target database it clones into already exists. Drop those databases before you start the new run, or start it with a namespace collision resolution that drops them. `pcsm start` still returns success when the run fails this way, so check `pcsm status`.
+
+Settings that PCSM tunes automatically stay automatic. For example, if the replication worker count is automatic, PCSM recalculates it from the CPU count of the recovering instance. To keep performance consistent, run all PCSM instances on hosts with the same specifications. See [Set up high availability](#set-up-high-availability).
+
 ### Instance membership
 
 Each PCSM instance records its identity and liveness information in the `percona_clustersync_mongodb.members` collection on the target cluster. The instance refreshes this information with each heartbeat.
@@ -96,6 +102,9 @@ pcsm \
     --source "<source-mongodb-uri>" \
     --target "<target-mongodb-uri>"
 ```
+
+!!! note
+    Run all PCSM instances on hosts with the same specifications, including CPU count. This keeps automatic tuning consistent after a failover.
 
 No additional HA option is required.
 

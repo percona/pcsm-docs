@@ -33,8 +33,13 @@ During change replication, PCSM skips `shardCollection` events coming from the s
 ## Before you start
 
 * Ensure that `_id` values are unique across all source shards in every collection you want to replicate.
-* Ensure the source and target MongoDB versions meet the version requirements.
-* Configure authentication for both deployments.
+
+* Verify that both deployments meet the [MongoDB binary version and FCV requirements](version-compatibility.md).
+
+* [Configure authentication](install/authentication.md) for both deployments.
+
+* Verify the [FCV read privilege for each topology](version-compatibility.md#feature-compatibility-version-fcv).
+
 * Configure the source connection string with the `mongos` hostname and port. Configure the target connection string with the replica set members.
 * Verify that PCSM can connect to both the source sharded cluster and the target replica set.
 
