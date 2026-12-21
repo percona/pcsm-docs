@@ -68,6 +68,7 @@ MAX_UPSTREAM_REFERENCE_SECONDS = 60
 MAX_MODEL_INPUT_CHARS = 500_000
 MAX_DOCUMENTATION_CONTEXT_CHARS = 80_000
 MAX_SIBLING_CONTEXT_CHARS = 16_000
+MAX_RELATED_COVERAGE_CHARS = 24_000
 CORE_DOCUMENTATION = ('docs/api.md', 'docs/pcsm-commands.md', 'docs/install/usage.md')
 COVERAGE_REVIEW_DOCUMENTATION = CORE_DOCUMENTATION + (
     'docs/install/authentication.md', 'docs/intro.md', 'docs/multiple-targets.md', 'docs/upgrade.md')
@@ -2431,10 +2432,28 @@ def audit_patch_findings(evidence, sources):
     return findings
 
 
+def related_coverage_paths(files, evidence, proposal):
+    """Bring the draft's own follow-ups into the audit within a bounded budget."""
+    normal_paths = set(COVERAGE_REVIEW_DOCUMENTATION) | evidence['documentation'].keys()
+    extra_paths = []
+    remaining = min(MAX_RELATED_COVERAGE_CHARS, MAX_MODEL_INPUT_CHARS // 20)
+    for page in proposal.get('related_pages', []):
+        path = page['path']
+        if path not in files or path in normal_paths:
+            continue
+        size = len(json.dumps({path: files[path]}))
+        if size <= remaining:
+            extra_paths.append(path)
+            normal_paths.add(path)
+            remaining -= size
+    return extra_paths
+
+
 def coverage_gaps(files, evidence, proposal, sources, scope=''):
     changes = apply_edits(files, proposal, sources)
     context = files | changes
-    paths = (set(COVERAGE_REVIEW_DOCUMENTATION) | changes.keys() | evidence['documentation'].keys()) & context.keys()
+    paths = (set(COVERAGE_REVIEW_DOCUMENTATION) | changes.keys() | evidence['documentation'].keys()
+             | set(evidence.get('related_coverage_paths', []))) & context.keys()
     references = evidence.get('implementation_docs', [])
     implementation_sources = []
     for item in evidence.get('implementation_prs', []):
@@ -2462,6 +2481,8 @@ def coverage_gaps(files, evidence, proposal, sources, scope=''):
                'implementation_sources': implementation_sources,
                'standalone_commits': standalone_commits,
                'implementation_docs': references, 'claim_to_source_map': proposal['claims'],
+               'related_page_followups': [page for page in proposal.get('related_pages', [])
+                                          if page['path'] in paths],
                'documentation_after_edits': {path: context[path] for path in sorted(paths)}}
     instruction = (
         'Run this audit after Pass 2. Read every Jira comment before interpreting the description; use the latest scope comment to resolve scope. '
@@ -2482,6 +2503,8 @@ def coverage_gaps(files, evidence, proposal, sources, scope=''):
         'Place headings alongside their peers and avoid lone subheadings. Check warnings for the outcome, reason, and reader action. '
         'Use MongoDB terms and exact affected items and exclusions. Keep claims in the scenario the evidence shows. '
         'Preserve anchors and check related limitations, feature, and reference pages for stale instructions. '
+        'Check the named follow-ups against the supplied page text. Report verified gaps in scope. '
+        'When a page already explains the behavior accurately, leave it alone. A follow-up alone is not a gap. '
         'Write for migration operators, not as a list of test assertions. Use product macros and plain user-facing terms. Provide a minimal CLI and HTTP example with equivalent source filters, realistic variations, and `/status` confirmation. Omit malformed-input examples unless they teach a user-relevant rejection. Include an exact error-message prefix when users need to search logs. '
         'Compare CLI and API examples for equivalent selected data when they describe the same operation. For namespace mapping, distinguish source filters from mapped target names, document overwrite and collision scope from verified policies, and warn when a policy can delete data outside the filter. Treat database mapping as name translation, not a collection rename. Apply MongoDB rename restrictions only to a replayed collection-rename operation supported by user-facing evidence. '
         'Use complete, public source evidence to repair supported gaps, even when release inclusion is not verified. Do not add release-availability claims from an open PR, a main-only merge, or a Fix Version. Flag uncertain release inclusion when it affects the draft. Do not claim a feature shipped based on a planned release. '
@@ -2517,21 +2540,24 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
         item.get('required_for_coverage', True)
         and not implementation_doc_reference_complete(item) for item in refs)
     patches = audit_patch_findings(evidence, sources)
-    audit_evidence = {**evidence, 'implementation_docs': complete_refs, 'audit_patch_findings': patches}
+    audit_evidence = {**evidence, 'implementation_docs': complete_refs, 'audit_patch_findings': patches,
+                      'related_coverage_paths': related_coverage_paths(files, evidence, reviewed)}
     if complete_refs or source_findings or patches:
         try:
             gaps = coverage_gaps(files, audit_evidence, reviewed, sources, scope)
             if gaps:
                 job_summary(f'Canonical coverage check found {len(gaps)} gap(s). Revising the draft.')
-                # Include exact source text for omitted core pages so the repair can edit them.
+                # Repair can only edit pages supplied as exact replacement context.
                 repair_context = {**audit_evidence, 'documentation': dict(evidence['documentation'])}
-                for path in COVERAGE_REVIEW_DOCUMENTATION:
-                    if path in files:
-                        repair_context['documentation'][path] = files[path]
+                for gap in gaps:
+                    path = gap['path']
+                    repair_context['documentation'][path] = files[path]
                 corrected = validated_model_response(
                     files, {'sources': repair_context, 'proposal': reviewed, 'coverage_gaps': gaps}, set(sources),
                     'Preserve valid edits and fix the verified coverage gaps. Keep the change in Jira scope, use exact '
-                    'replacement text, cite allowed sources, and retain unresolved questions only. Check prior questions against '
+                    'replacement text, cite allowed sources, and retain genuinely unresolved page follow-ups and questions. '
+                    'Remove a follow-up when the audited page is already accurate or this repair addresses it. '
+                    'Check prior questions against '
                     'the supplied implementation evidence and remove questions it answers and paraphrases of retained questions. '
                     + scope,
                     minimal_style_pass=True)

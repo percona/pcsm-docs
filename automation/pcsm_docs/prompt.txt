@@ -244,8 +244,11 @@ happens, why, and what the reader should do.
 
 Before returning, check for lone subheadings and align headings with their siblings. Search the
 documentation index and supplied pages for stale or incomplete limitations, feature, and reference
-pages. List in `related_pages` any specific follow-up outside the edits, with its repository path
-and what needs checking. Return the doc edits, one claim-to-source entry for each distinct claim
+pages. Check the existing target-release text before editing. Keep a page as it is when it
+already covers the verified behavior. If a supplied page has a source-backed gap in scope,
+correct it in this draft. List genuinely unresolved follow-ups in `related_pages`, with the exact
+path and what still needs checking. Preserve accurate version labels and operational steps
+already in the target-release docs unless verified evidence shows a conflict. Return the doc edits, one claim-to-source entry for each distinct claim
 using an exact URL from allowed_claim_sources and a precise locator, and focused developer
 questions in `clarifications`. Leave the questions list empty when there are none. Keep unsupported
 claims out of the draft. Review task flow, relative links and accidental changes before returning.
