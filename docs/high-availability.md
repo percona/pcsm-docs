@@ -4,7 +4,7 @@
 
 Percona ClusterSync for MongoDB (PCSM) supports active-standby high availability during replication. Run two or more instances against the same source and target, and one of them takes charge while the rest wait. If the active instance becomes unavailable, another takes over and resumes replication from the last checkpoint.
 
-High availability is always enabled and requires no configuration. A single instance behaves the same as in earlier versions. To enable failover, start a second instance with the same source and target.
+High availability is always enabled and requires no configuration. A single instance runs without failover. To get failover, start a second instance with the same source and target.
 
 !!! info "Important"
     High availability applies to the **replication phase after the initial clone completes**.
@@ -51,6 +51,8 @@ When a standby becomes `ACTIVE`, PCSM resumes replication from the last persiste
 
 Starting with version 1.1.0, HA takeover also keeps the target write concern selected for the run. HA state and checkpoints always use `majority`. However, if you choose a lower write concern for data writes, acknowledged data can roll back after a target primary failover. Read [Configure target write concern](install/usage.md#configure-target-write-concern) before you choose a lower value.
 
+Starting with version 1.2.0, HA takeover also keeps the [collision resolution](install/usage.md#choose-a-collision-resolution) selected for the run. The active instance reports it in `/status`.
+
 The default timings are:
 
 | **Setting** | **Value** |
@@ -61,6 +63,12 @@ The default timings are:
 | Stale member threshold | 3 missed heartbeats |
 
 If the active instance stops unexpectedly, a standby can take over after the lease expires and continue replication from the latest checkpoint.
+
+!!! admonition "Version added: 1.2.0"
+
+After a restart or HA failover, PCSM restores the run's clone and replication tuning, bulk write mode, and any pending [`pauseOnInitialSync`](install/usage.md#pause-automatically-after-initial-sync) request. Startup flags and environment variables on the recovering instance don't override these saved settings, so they stay fixed for the run. To change them, you have to abandon the run: stop all PCSM instances, [reset PCSM state](#reset-ha-state), restart PCSM, and start a new run with the settings you want. The new run clones the data again from scratch. The reset doesn't remove the data the earlier run copied, and a new run fails if a target database it clones into already exists. Drop those databases before you start the new run, or start it with a namespace collision resolution that drops them. `pcsm start` still returns success when the run fails this way, so check `pcsm status`.
+
+Settings that PCSM tunes automatically stay automatic. For example, if the replication worker count is automatic, PCSM recalculates it from the CPU count of the recovering instance. To keep performance consistent, run all PCSM instances on hosts with the same specifications. See [Set up high availability](#set-up-high-availability).
 
 ### Instance membership
 
@@ -96,6 +104,9 @@ pcsm \
     --source "<source-mongodb-uri>" \
     --target "<target-mongodb-uri>"
 ```
+
+!!! note
+    Run all PCSM instances on hosts with the same specifications, including CPU count. This keeps automatic tuning consistent after a failover.
 
 No additional HA option is required.
 
@@ -209,6 +220,8 @@ initial clone interrupted by failover and is not resumable; start a new run to r
 
     To recover, start a new synchronization run on the `ACTIVE` instance. PCSM starts the initial clone again from the beginning. Automatic recovery from the last checkpoint becomes available after the initial clone completes and PCSM enters the replication phase.
 
+    The interrupted clone leaves its data on the target. With the default `failDbs` resolution, the new run fails when it finds those databases. Clean up the target first, or start with `dropDbs` or `dropColls`. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution).
+
 See the [PCSM HTTP API](api.md) for information about the `/status` endpoint and [Start the replication](install/usage.md#start-the-replication) for information about starting a new synchronization run.
 
 ## Operate an HA deployment
@@ -263,7 +276,7 @@ The response shows which instance handled the request and identifies the current
 
     The `me`, `role`, and `group` fields are included only when the instance observes more than one live member. Applications that consume the PCSM API must therefore treat these fields as optional. The `message` field is always present in a `not_active` response and includes the `host:port` of the active instance when the responding instance knows it.
 
-    A single PCSM instance continues to return API responses in the same format as earlier releases.
+    A single PCSM instance returns API responses without these fields.
 
 See the [PCSM HTTP API](api.md) for endpoint details.
 
@@ -322,7 +335,7 @@ Use this command only when you need to clear stored PCSM state.
 
 ## Upgrade PCSM
 
-Follow the upgrade procedures for [versions earlier than 1.0.0](upgrade.md#upgrade-from-pcsm-earlier-than-100) or [1.0.0 and later](upgrade.md#upgrade-from-pcsm-100-or-later).
+Follow the [PCSM upgrade procedure](upgrade.md#upgrade-pcsm) to stop all instances, reset the stored state, and start the upgraded instances. Checkpoint recovery requires the PCSM version that wrote the checkpoint.
 
 ## Next steps
 

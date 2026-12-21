@@ -18,6 +18,12 @@ Data migration is a resource-intensive task. Therefore, we recommend installing 
 
 === ":material-debian: On Debian and Ubuntu" 
 
+    PCSM 1.2.0 supports Ubuntu 26.04 (Resolute) on AMD64 and ARM64.
+
+    !!! note
+
+        Percona Server for MongoDB is not yet supported on Ubuntu 26.04. To use PCSM on Ubuntu 26.04, install it on a dedicated host.
+
     1. Install `percona-release`:
 
         --8<-- "percona-release-apt.md"

@@ -56,6 +56,14 @@ By default, for collections that use ranged sharding, {{pcsm.short}} pre-splits 
 
 If {{pcsm.short}} cannot prepare the chunk layout for a collection, it logs a warning such as `Pre-split of "<database>.<collection>" failed, keeping the native chunk layout` and continues the clone. The collection keeps the layout it has on the target at that point, which can be partially split. The target balancer can redistribute data according to its configuration and balancing thresholds. The initial sync doesn't fail because of it.
 
+### Target database drops
+
+!!! admonition "Version added: 1.2.0"
+
+With the `failDbs` or `dropDbs` [collision resolution](install/usage.md#choose-a-collision-resolution), {{pcsm.short}} drops a target database when that database is dropped on the source after the initial clone. On a sharded target, the drop removes more than the collections. It also removes the database's [primary shard :octicons-link-external-16:](https://www.mongodb.com/docs/manual/core/sharded-cluster-shards/#primary-shard){:target="_blank"} assignment, its `system.views` and `system.profile` collections, and the [zone :octicons-link-external-16:](https://www.mongodb.com/docs/manual/core/zone-sharding/){:target="_blank"} ranges of its collections. For how each resolution handles the drop, see [Source database drops](install/usage.md#source-database-drops).
+
+A database on a sharded target doesn't count as occupied if it holds no collections or views, even when the cluster has an entry for it in `config.databases`.
+
 ## Chunk distribution
 
 !!! admonition "Version added: 1.0.0"
@@ -170,6 +178,8 @@ The command shows the data distribution across the target shards.
 ## Usage
 
 The commands and API endpoints for sharded cluster replication are the same as for replica set replication. The workflow follows the same stages as replica set replication. See [How {{pcsm.full_name}} works](intro.md#replication-workflows) for the complete workflow overview and [Use {{pcsm.full_name}}](install/usage.md) for detailed command instructions.
+
+[Namespace mapping](namespace-mapping.md) works with sharded targets too. If a collection is sharded on the source, {{pcsm.short}} shards it under its mapped name on the target. Unsharded collections stay unsharded. One restriction applies when a collection is renamed on the source into a different database. On a sharded target, {{pcsm.short}} can apply that rename only if the collection is unsharded and both target databases have the same primary shard.
 
 ## Next steps
 
