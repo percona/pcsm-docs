@@ -10,6 +10,8 @@ on:
 
 permissions:
   contents: read
+  checks: read
+  statuses: read
   pull-requests: write
 
 concurrency:
@@ -20,12 +22,12 @@ jobs:
   review:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Review documentation and update the PR comment
+      - name: Wait for PR checks, review documentation, and update the comment
         env:
           PR_NUMBER: ${{ inputs.pr_number }}
           GH_TOKEN: ${{ github.token }}

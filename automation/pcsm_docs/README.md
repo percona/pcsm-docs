@@ -32,6 +32,16 @@ It blocks new errors and reports new warnings and suggestions in the run summary
 Baseline alerts match only unchanged lines and column spans, accounting for shifted line numbers.
 The worker builds baseline and updated documentation in containers without service credentials or network access.
 A successful run creates a draft PR with a claim-to-source map and a verified Jira backlink.
+After processing succeeds, GitHub Actions queues [Claude editorial review](../../.github/workflows/claude-editorial-review.yml)
+for each published draft, including both parts of a stack. Reused PRs and completed-event replays
+do not queue another review. Claude waits for reported checks on the draft commit to pass before
+sending the Markdown diff for editorial feedback. If no checks are reported, it proceeds after
+a short registration window. A failed check, pending checks that time out, or unavailable Claude
+leaves the draft and Jira backlink available. Begin human review after the editorial comment
+appears or after the editorial run reports why it could not complete.
+
+The editorial workflow uses the existing `ANTHROPIC_API_KEY` secret. To review an existing draft
+or retry the editorial step, dispatch **Claude editorial review** from `main` with the draft PR number.
 When verified implementation findings exceed the first draft's input budget, the worker can publish one continuation draft for distinct changes. The continuation targets the first draft's branch and has its own claim-to-source map and verified Jira backlink. Each draft goes through review, Vale, and a strict build. Evidence that remains uncertain stays in the first draft's review questions.
 When evidence needs SME clarification, unsupported claims are withheld and the draft PR is still
 created. Complete source-backed behavior remains in the draft when release inclusion is uncertain;

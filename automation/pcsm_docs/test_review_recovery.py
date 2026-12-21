@@ -177,8 +177,11 @@ class Evidence(unittest.TestCase):
 
     def test_failed_coverage_check_preserves_draft_and_flags_review(self):
         draft = {'clarifications': [], 'edits': [{'path': 'docs/api.md', 'old': 'Old.', 'new': 'New.'}]}
-        with patch.object(w, 'coverage_gaps', side_effect=w.Blocked('Unverified quote')):
-            result = w.review_draft_coverage({}, {'implementation_docs': [{}]}, draft, set())
+        evidence = {'documentation': {}, 'implementation_docs': [{'url': 'https://example.com/readme',
+                                                                    'content': 'Source guidance.'}]}
+        with patch.object(w, 'coverage_gaps', side_effect=w.Blocked('Unverified quote')) as coverage:
+            result = w.review_draft_coverage({}, evidence, draft, set())
+        coverage.assert_called_once()
         self.assertEqual(result['edits'], draft['edits'])
         self.assertEqual(result['clarifications'], [w.COVERAGE_REVIEW_QUESTION])
 

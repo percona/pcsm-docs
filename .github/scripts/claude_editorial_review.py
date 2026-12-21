@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import time
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -10,6 +11,9 @@ from urllib.request import Request, urlopen
 
 COMMENT_MARKER = "<!-- pcsm-claude-editorial-review -->"
 MAX_PATCH_BYTES = 60_000
+CHECKS_GRACE_SECONDS = 45
+CHECKS_TIMEOUT_SECONDS = 480
+CHECKS_POLL_SECONDS = 15
 STYLE_GUIDE = Path("automation/pcsm_docs/revision-style.txt")
 SYSTEM_PROMPT = """Review the added and edited prose in a documentation PR.
 Use the repository's style guidance below for editorial criteria. Return Markdown
@@ -117,12 +121,70 @@ def publish_comment(number, commit_sha, feedback):
     print("Posted the editorial review comment.")
 
 
+def check_run_conclusions(commit_sha):
+    for page in range(1, 11):
+        data = github(f"commits/{commit_sha}/check-runs?filter=latest&per_page=100&page={page}")
+        checks = data["check_runs"]
+        current_run_url = (
+            f"{os.environ['GITHUB_SERVER_URL']}/{os.environ['GITHUB_REPOSITORY']}"
+            f"/actions/runs/{os.environ['GITHUB_RUN_ID']}/"
+        )
+        for check in checks:
+            if (check.get("details_url") or "").startswith(current_run_url):
+                continue
+            yield check["conclusion"] if check["status"] == "completed" else None
+        if page * 100 >= data["total_count"]:
+            return
+    raise RuntimeError("Could not verify every PR check within the review limit.")
+
+
+def wait_for_pr_checks(number, original):
+    """Allow time for checks to register, then require all reported checks to pass."""
+    started = time.monotonic()
+    merge_sha = None
+    checks_started = started
+    while True:
+        current = github(f"pulls/{number}")
+        if not same_draft(current, original):
+            raise RuntimeError("The draft changed while checks were running. Run the workflow again.")
+        current_merge_sha = current.get("merge_commit_sha") if current.get("mergeable") is True else None
+        if current_merge_sha != merge_sha:
+            merge_sha = current_merge_sha
+            checks_started = time.monotonic()
+        commits = {original["head"]["sha"], merge_sha} if merge_sha else set()
+        checks = [check for sha in commits for check in check_run_conclusions(sha)]
+        statuses = [github(f"commits/{sha}/status") for sha in commits]
+        if any(value not in {None, "success", "neutral", "skipped"} for value in checks):
+            raise RuntimeError("Claude review was skipped because a PR check did not pass.")
+        if any(status["total_count"] and status["state"] not in {"success", "pending"} for status in statuses):
+            raise RuntimeError("Claude review was skipped because a commit status did not pass.")
+        now = time.monotonic()
+        if merge_sha and now - checks_started >= CHECKS_GRACE_SECONDS and None not in checks and all(
+            not status["total_count"] or status["state"] == "success" for status in statuses
+        ):
+            return merge_sha
+        if now - started >= CHECKS_TIMEOUT_SECONDS:
+            raise RuntimeError("Claude review was skipped because PR checks are still pending.")
+        time.sleep(CHECKS_POLL_SECONDS)
+
+
+def same_draft(current, original):
+    return (current["state"] == "open" and current["draft"]
+            and current["head"]["sha"] == original["head"]["sha"]
+            and current["base"]["sha"] == original["base"]["sha"])
+
+
 def review(number):
     if not re.fullmatch(r"[1-9][0-9]*", number):
         raise RuntimeError("Enter a positive whole PR number without leading zeros.")
     pr = github(f"pulls/{number}")
     if pr["state"] != "open" or not pr["draft"]:
         raise RuntimeError("Choose an open draft pull request.")
+    merge_sha = wait_for_pr_checks(number, pr)
+    current = github(f"pulls/{number}")
+    if (not same_draft(current, pr) or current.get("mergeable") is not True
+            or current.get("merge_commit_sha") != merge_sha):
+        raise RuntimeError("The draft changed while checks were running. Run the workflow again.")
     files = list(github_pages(f"pulls/{number}/files"))
     if len(files) != pr["changed_files"]:
         raise RuntimeError("GitHub did not return the full list of changed files.")
@@ -132,12 +194,8 @@ def review(number):
         return
     feedback = editorial_feedback(patches)
     current = github(f"pulls/{number}")
-    if (
-        current["state"] != "open"
-        or not current["draft"]
-        or current["head"]["sha"] != pr["head"]["sha"]
-        or current["base"]["sha"] != pr["base"]["sha"]
-    ):
+    if (not same_draft(current, pr) or current.get("mergeable") is not True
+            or current.get("merge_commit_sha") != merge_sha):
         raise RuntimeError("The draft changed during the review. Run the workflow again.")
     publish_comment(number, pr["head"]["sha"], feedback)
 
