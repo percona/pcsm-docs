@@ -116,7 +116,7 @@ def humanizer_instructions():
     return data.decode("utf-8")
 
 
-def editorial_feedback(patches, candidates=(), evidence=None):
+def review_response(patches, candidates=(), evidence=None):
     diff = json.dumps(patches, ensure_ascii=False)
     if len(diff.encode()) > MAX_PATCH_BYTES:
         raise RuntimeError("The Markdown diff exceeds the editorial review pilot's size limit.")
@@ -179,6 +179,10 @@ def editorial_feedback(patches, candidates=(), evidence=None):
         return result["feedback"], result["auto_edit_ids"]
     raise RuntimeError("Claude editorial review exceeded the output limit on both attempts.")
 
+
+
+def editorial_feedback(patches):
+    return review_response(patches)[0]
 
 
 def docs_path(path):
@@ -318,13 +322,13 @@ def grounded_review(number, pr, merge_sha, patches, apply):
                 choices, originals = [], {}
         except (worker.Blocked, RuntimeError, OSError, UnicodeError, KeyError) as error:
             print(f"Source-backed review could not prepare its inputs ({type(error).__name__}).", flush=True)
-            feedback, _ = editorial_feedback(patches)
+            feedback = editorial_feedback(patches)
             return feedback + "\n\nSource evidence could not be verified. Automatic edits were skipped.", None
 
         try:
-            feedback, ids = editorial_feedback(patches, choices, evidence)
+            feedback, ids = review_response(patches, choices, evidence)
         except RuntimeError:
-            feedback, _ = editorial_feedback(patches)
+            feedback = editorial_feedback(patches)
             return feedback + "\n\nSource-backed review did not complete. Automatic edits were skipped.", None
         if evidence["editorial_source_gaps"]:
             feedback += "\n\nSome sources could not be verified. Automatic edits were skipped."
@@ -435,7 +439,7 @@ def review(number):
     if apply or source_review or expected:
         feedback, applied_sha = grounded_review(number, pr, merge_sha, patches, apply)
     else:
-        feedback, _ = editorial_feedback(patches)
+        feedback = editorial_feedback(patches)
         applied_sha = None
     current = github(f"pulls/{number}")
     if applied_sha:
