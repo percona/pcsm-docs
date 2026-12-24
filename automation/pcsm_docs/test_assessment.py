@@ -70,6 +70,76 @@ class Assessment(unittest.TestCase):
         self.assertIn('unavailable', a.scorecard(None, SHA))
 
 
+    def test_coverage_has_its_own_inventory_and_does_not_dilute_accuracy(self):
+        scope = 'Update the parameter reference'
+        stale = 'Use the deprecated flag'
+        self.proposal['requirements'] = [
+            {'claim': scope, 'source': 'jira', 'locator': 'Description'},
+            {'claim': scope.upper() + '.', 'source': 'jira', 'locator': 'Description'}]
+        self.evidence['jira']['description'] = {'content': [{'text': scope}]}
+        self.evidence['documentation'] = {'docs/reference.md': 'Options\n' + stale}
+
+        def model(data, prompt, schema):
+            result = self.model(data, prompt, schema)
+            result['R1'].update(rating='missing', file='docs/reference.md', excerpt=stale,
+                                source_excerpt=scope, reason='Old flag still present')
+            return result
+
+        def evaluate():
+            return a.predict(model, self.proposal, self.evidence, self.changes)
+
+        rows = evaluate()
+        self.assertEqual(len(rows), 7)
+        self.assertEqual(rows[1]['line'], 2)
+        self.assertEqual(rows[1]['proof'], '')
+        body = a.scorecard(rows, SHA)
+        for part in ('Technical accuracy: 1/1', 'Requirement coverage: 0/1', 'Editorial quality: 5/5'):
+            self.assertIn(part, body)
+        self.changes['docs/reference.md'] = 'Updated flag'
+        self.assertEqual(evaluate()[1]['rating'], 'unverified')
+        del self.changes['docs/reference.md']
+        self.evidence['jira']['description'] = 'Unrelated work'
+        self.assertEqual(evaluate()[1]['rating'], 'unverified')
+
+    def test_no_requirements_no_invented_coverage(self):
+        self.assertIn('Requirement coverage: Pending', a.scorecard(self.rows(), SHA))
+        self.verdict['rating'] = 'missing'
+        self.assertTrue(all(r['rating'] == 'unverified' for r in self.rows()))
+
+    def test_incomplete_coverage_and_unknown(self):
+        self.proposal['requirements'] = [dict(self.proposal['claims'][0], claim=name)
+                                         for name in ('Source', 'Target')]
+        self.verdict['rating'] = 'partial'
+        rows = self.rows()
+        self.assertEqual(a.score(rows[1:3]), '1/2 (50.00%)')
+        rows[2]['rating'] = 'unverified'
+        self.assertIn('25.00% to 75.00%', a.scorecard(rows, SHA))
+
+    def test_release_source_corroborates_jira_without_mutating_drafting_inputs(self):
+        self.evidence.update(documentation_only=True, release='1.2.0', implementation_prs=[])
+        self.proposal['claims'][0]['source'] = 'jira'
+        self.verdict['source_url'] = f'https://github.com/{worker.SOURCE_REPO}/blob/{SHA}/config/config.go'
+        file = {'type': 'file', 'encoding': 'base64',
+                'content': worker.base64.b64encode(('package config\n' + PROOF).encode()).decode()}
+        with patch.object(worker, 'api', side_effect=[{'sha': SHA}, OSError(), file]) as api, \
+                patch.object(worker, 'model_response', side_effect=self.model):
+            worker.estimate_draft(self.proposal, self.evidence, self.changes)
+        self.assertIn('/commits/v1.2.0', api.call_args_list[0].args[0])
+        self.assertTrue(all(call.args[1] == '' for call in api.call_args_list))
+        self.assertNotIn('implementation_docs', self.evidence)
+        self.assertIn('config.go#L2', a.scorecard(self.proposal['_estimate'], SHA))
+
+    def test_missing_tag_does_not_guess_revision_or_block_coverage(self):
+        self.evidence.update(documentation_only=True, release='1.2.0')
+        with patch.object(worker, 'api', side_effect=OSError()) as api:
+            self.assertIs(worker.scoring_evidence(self.evidence), self.evidence)
+            api.assert_called_once()
+        self.evidence['release'] = 'main'
+        with patch.object(worker, 'api') as api:
+            self.assertIs(worker.scoring_evidence(self.evidence), self.evidence)
+            api.assert_not_called()
+
+
 class ReviewFeedback(unittest.TestCase):
     note = {'id': 82, 'body': 'Check the default.', 'user': {'type': 'User', 'login': 'dev'}}
     pr = {'head': {'repo': {'full_name': worker.REPO}, 'ref': 'automation/pcsm-1-x'},

@@ -252,18 +252,27 @@ links to the first commit, the target release and available implementation revis
 Expand **Evidence and calculations** to see each rating, the matching draft line,
 the source or criterion, and the model's explanation.
 
-* Technical accuracy uses the deduplicated requirement inventory, falling back to
-  the claim list if there are no requirements. Each rated item needs an exact match
-  in both the draft and an added implementation or test line or an implementation
-  document excerpt from the cited source. Jira can define scope but cannot prove
-  product behavior. A missing excerpt, including for omitted content, is unverified.
+* **Technical accuracy** checks distinct claims in the written draft. Each needs a
+  unique draft excerpt and a matching implementation or test excerpt. Jira establishes
+  scope, not product behavior. For documentation-only tickets without implementation
+  docs, the scorer can also read the public PCSM `main.go` and `config/config.go` at
+  the exact release tag resolved to a commit. It never guesses a different release.
+  This additional evidence is for assessment only and cannot authorize new edits.
+* **Requirement coverage** uses the separate, deduplicated requirements collected
+  during drafting and revision. Count addressed work even when a claim is incorrect.
+  Cite the requirement in Jira or implementation evidence and a draft passage.
+  For an omission, cite the stale passage or relevant section in the target page,
+  which can be unchanged. The model must explain what is missing. Missing pages,
+  unsupported quotes or unavailable sources yield unverified, not zero.
+  An empty inventory leaves coverage pending. Coverage is relative to that inventory,
+  so reviewers should check it against Jira. There is no coverage target yet.
 * Editorial quality uses the five [existing criteria](quality.py): task clarity,
   structure, style, examples and links. Each rating needs a unique draft excerpt.
   A matching quote proves that the text exists. It cannot prove the interpretation,
   command execution or completeness of the inventory.
 
 The proposed pilot weights are 1 for supported, 0.5 for partial and 0 for
-contradicted. They are design choices, not calibrated accuracy measurements.
+contradicted claims or missing requirements. They are design choices, not calibrated accuracy measurements.
 Divide the points by the item count for each dimension separately. Unknown items
 stay in the denominator. Show both bounds by assigning each unknown 0 and then 1.
 With no verifiable items, show pending. For example, three supported items, one
@@ -271,7 +280,7 @@ partial and one unknown give 3.5 to 4.5 points out of 5, or 70% to 90%.
 Targets remain 95% technical and 80% editorial. Treat any critical risk as
 requiring engineering review regardless of the estimate.
 
-Unavailable or oversized assessments (over 60 technical items, model input limit
+Unavailable or oversized assessments (over 60 combined claims and requirements, model input limit
 or PR body limit) do not prevent publication. The original estimate stays with
 the draft. Review comments never overwrite it.
 

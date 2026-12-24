@@ -2765,10 +2765,47 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
     return reviewed
 
 
+def scoring_evidence(evidence):
+    """Supply read-only, release-pinned CLI evidence for documentation-only tickets."""
+    release = evidence.get('release') or ''
+    if (not evidence.get('documentation_only') or evidence.get('implementation_docs')
+            or not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+', release)):
+        return evidence
+    root = f'https://api.github.com/repos/{SOURCE_REPO}'
+    # Only fixed public files from the exact release. Never follow ticket URLs or fall back to dev.
+    try:
+        revision = api(f'{root}/commits/v{release}', '', timeout=8)['sha']
+        if not re.fullmatch('[0-9a-f]{40}', revision):
+            return evidence
+    except (Blocked, OSError, KeyError, TypeError, ValueError):
+        return evidence
+    docs = []
+    for path in ('main.go', 'config/config.go'):
+        try:
+            data = api(f'{root}/contents/{path}?ref={revision}', '', timeout=8)
+            if data['type'] != 'file' or data['encoding'] != 'base64':
+                continue
+            content = base64.b64decode(data['content']).decode('utf-8')
+            if len(content) <= 100_000:
+                docs.append({'url': f'https://github.com/{SOURCE_REPO}/blob/{revision}/{path}',
+                             'content': content, 'full_source_file': True})
+        except (Blocked, OSError, KeyError, TypeError, ValueError):
+            continue
+    if not docs:
+        return evidence
+    return dict(evidence, implementation_docs=docs,
+                allowed_claim_sources=sorted(set(evidence['allowed_claim_sources'])
+                                             | {doc['url'] for doc in docs}))
+
+
 def estimate_draft(proposal, evidence, changes):
     # Scores are advisory. Never discard a validated draft if the estimator is unavailable.
     try:
-        proposal['_estimate'] = predict(model_response, proposal, evidence, changes)
+        scoped = scoring_evidence(evidence)
+        proposal['_estimate'] = predict(model_response, proposal, scoped, changes)
+        if scoped is not evidence:
+            proposal['_quality_sources'] = sorted(set(proposal.get('_quality_sources', []))
+                                                  | {doc['url'] for doc in scoped['implementation_docs']})
     except Exception:
         proposal['_estimate'] = None
 
