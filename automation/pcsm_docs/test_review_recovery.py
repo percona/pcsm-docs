@@ -168,8 +168,11 @@ class Evidence(unittest.TestCase):
             with patch.object(w, 'collect_implementation_docs', return_value=([reference], False)), \
                     patch.object(w, 'command'), patch.object(w, 'build_image'), patch.object(w, 'build_docs'), \
                     patch.object(w, 'validate_changed_markdown') as vale, \
-                    patch.object(w, 'model_response', side_effect=model) as calls:
+                    patch.object(w, 'model_response', side_effect=model) as calls, \
+                    patch.object(w, 'predict', return_value=None) as estimate:
                 reviewed, changes = w.draft_and_build({'sha': 'base'}, evidence, root)
+                estimate.assert_called_once()
+                self.assertEqual(estimate.call_args.args[3], changes)
         self.assertEqual(calls.call_count, 5)
         self.assertEqual(changes[usage_page], 'Run the command, then check status.')
         self.assertEqual(vale.call_args.args[1], changes)
@@ -550,8 +553,11 @@ class Evidence(unittest.TestCase):
             (docs / 'unrelated.md').write_text('# Unrelated\n' + 'z' * 90_000)
             with patch.object(w, 'command'), patch.object(w, 'build_image'), patch.object(w, 'build_docs') as build, \
                     patch.object(w, 'validate_changed_markdown'), patch.object(w, 'model_response', side_effect=model), \
-                    patch.object(w, 'job_summary') as summary:
+                    patch.object(w, 'job_summary') as summary, \
+                    patch.object(w, 'predict', return_value=None) as estimate:
                 reviewed, changes = w.draft_and_build({'sha': 'base'}, evidence, root)
+                estimate.assert_called_once()
+                self.assertEqual(estimate.call_args.args[3], changes)
         self.assertGreater(len(batch_calls), 1)
         self.assertEqual(len(draft_calls), 2)
         self.assertEqual(len(audit_calls), 1)
@@ -774,8 +780,10 @@ class Evidence(unittest.TestCase):
             (root / 'docs/docs/start.md').write_text('Old.')
             with patch.object(w, 'command'), patch.object(w, 'build_image'), patch.object(w, 'build_docs'), \
                     patch.object(w, 'validate_changed_markdown'), \
-                    patch.object(w, 'model_response', return_value=proposal) as model:
+                    patch.object(w, 'model_response', return_value=proposal) as model, \
+                    patch.object(w, 'predict', return_value=None) as estimate:
                 w.draft_and_build({'sha': 'base'}, evidence, root)
+                estimate.assert_called_once()
             self.assertEqual(model.call_count, 2)
             for payload in [model.call_args_list[0].args[0], model.call_args_list[1].args[0]['sources']]:
                 self.assertEqual(payload['jira']['description'], 'User intent')
