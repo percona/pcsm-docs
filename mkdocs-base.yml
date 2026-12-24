@@ -47,9 +47,6 @@ theme:
 # Theme features
 
   features:
-    - search.highlight
-    - search.share
-    - search.suggest
     - navigation.top
     - navigation.tracking 
     - navigation.instant.progress
@@ -74,12 +71,14 @@ extra_css:
   - css/nocopy.css
   - css/rating.css
   - css/kapa.css
+  - css/algolia.css
 
 extra_javascript:
   - js/promptremover.js
   - js/consent.js
   - js/rating.js
   - js/kapa.js
+  - js/init-algolia.js
 
 markdown_extensions:
   abbr: {}
@@ -121,8 +120,6 @@ markdown_extensions:
 #Mkdocs plugins   
 plugins:
   section-index: {}
-  search: 
-    separator: '[\s\-,:!=\[\]()"`/]+|\.(?!\d)|&[lg]t;|(?!\b)(?=[A-Z][a-z])'
   git-revision-date-localized: 
     enable_creation_date: true
     enabled: !ENV [ENABLED_GIT_REVISION_DATE, True]
@@ -163,6 +160,7 @@ plugins:
 
 
 not_in_nav: |
+  /search-results.md
   - 404.md
 
 nav:
