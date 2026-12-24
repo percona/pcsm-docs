@@ -1,0 +1,50 @@
+name: Summarize PCSM documentation reviews
+on:
+  pull_request_review:
+    types: [submitted, edited, dismissed]
+  pull_request_review_comment:
+    types: [created, edited, deleted]
+  issue_comment:
+    types: [created, edited, deleted]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Automation documentation PR number
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  feedback:
+    if: >-
+      github.repository == 'percona/pcsm-docs' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event.sender.type == 'User' &&
+        ((github.event.issue.pull_request && startsWith(github.event.issue.body, '<!-- pcsm-docs-automation:v1 -->')) ||
+         (github.event.pull_request.head.repo.full_name == github.repository &&
+          startsWith(github.event.pull_request.body, '<!-- pcsm-docs-automation:v1 -->')))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    continue-on-error: true
+    concurrency:
+      group: pcsm-feedback-${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check 'openai>=2.8,<3'
+      - name: Summarize written feedback on automation PRs
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number || inputs.pr_number }}
+          GH_TOKEN: ${{ github.token }}
+          OPENAI_API_KEY: ${{ secrets.PCSM_OPENAI_API_KEY }}
+          PCSM_DOCS_MODEL: ${{ vars.PCSM_DOCS_MODEL }}
+        run: python automation/pcsm_docs/review_feedback.py

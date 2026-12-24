@@ -241,23 +241,72 @@ References:
 
 ## First-draft quality pilot
 
-Score the **first commit posted by the worker**, before a reviewer or author changes it.
-The PR scorecard links to that commit and records the target release, docs base, and
-verified implementation revisions. For stacked drafts, use the first PR for the pilot.
-Count a required item absent from that PR as an omission, even if a continuation covers it.
+Reviewers use GitHub as usual. Leave inline comments, submit a review or discuss the
+draft in the conversation. No checkboxes, keywords or manual scores are required.
+The AI estimate and the summary of human feedback are separate. Neither approves a PR.
 
-1. Engineering reviews the required technical items against the implementation revisions.
-   Use the proposed inventory as a starting point. Include missing requirements and
-   unsupported claims, consolidate duplicates, and mark each item `pass`, `fail`, or
-   `unknown`. Unknowns count in the denominator. The target is **95%**, with no critical
-   failure such as a data-loss risk, unsafe recovery step, or incorrect compatibility claim.
-2. Documentation records a pass or fail for all five editorial criteria in the PR.
-   The target is **80%** (four of five). Score the draft itself. Review the automation
-   handoff separately.
-3. Record both results on the PR against the immutable draft commit. For the pilot,
-   record one entry per Jira ticket in delivery order for the next 20 consecutive first
-   drafts. Add pending entries as drafts arrive, and fill them in after human review.
-   Report failed deliveries separately.
+### How to audit the estimate
+
+The worker runs a separate model call on the final proposed Markdown. The scorecard
+links to the first commit, the target release and available implementation revisions.
+Expand **Evidence and calculations** to see each rating, the matching draft line,
+the source or criterion, and the model's explanation.
+
+* **Technical accuracy** checks distinct claims in the written draft. Each needs a
+  unique draft excerpt and a matching implementation or test excerpt. Jira establishes
+  scope, not product behavior. For documentation-only tickets without implementation
+  docs, the scorer can also read the public PCSM `main.go` and `config/config.go` at
+  the exact release tag resolved to a commit. It never guesses a different release.
+  This additional evidence is for assessment only and cannot authorize new edits.
+* **Requirement coverage** uses the separate, deduplicated requirements collected
+  during drafting and revision. Count addressed work even when a claim is incorrect.
+  Cite the requirement in Jira or implementation evidence and a draft passage.
+  For an omission, cite the stale passage or relevant section in the target page,
+  which can be unchanged. The model must explain what is missing. Missing pages,
+  unsupported quotes or unavailable sources yield unverified, not zero.
+  An empty inventory leaves coverage pending. Coverage is relative to that inventory,
+  so reviewers should check it against Jira. The coverage target is 95%. Missing requirements receive zero credit.
+  Any unverified coverage item keeps the assessment pending.
+* Editorial quality uses the five [existing criteria](quality.py): task clarity,
+  structure, style, examples and links. Each rating needs a unique draft excerpt.
+  A matching quote proves that the text exists. It cannot prove the interpretation,
+  command execution or completeness of the inventory.
+
+The proposed pilot weights are 1 for supported, 0.5 for partial and 0 for
+contradicted claims or missing requirements. They are design choices, not calibrated accuracy measurements.
+Divide the points by the item count for each dimension separately. Unknown items
+stay in the denominator. Show both bounds by assigning each unknown 0 and then 1.
+With no verifiable items, show pending. For example, three supported items, one
+partial and one unknown give 3.5 to 4.5 points out of 5, or 70% to 90%.
+Targets are 95% technical accuracy, 95% requirement coverage and 80% editorial quality. Treat any critical risk as
+requiring engineering review regardless of the estimate.
+
+Unavailable or oversized assessments (over 60 combined claims and requirements, model input limit
+or PR body limit) do not prevent publication. The original estimate stays with
+the draft. Review comments never overwrite it.
+
+### How to read reviewer feedback
+
+The [feedback workflow](../../.github/workflows/pcsm-review-feedback.yml) runs
+on review and comment events for automation PRs. It reads the current discussion
+and updates a single bot comment. It uses the existing PCSM model and API key.
+Only the latest 25 written human comments (first 3,000 characters each) go to
+the model. It assigns a topic and intent, and selects an excerpt. The script
+checks excerpts against the GitHub text and builds permalinks from comment IDs.
+Missing matches are unverified. A comment count includes replies and earlier
+revisions. A resolved thread can still appear. Silence and approval without text
+provide no item-level evidence. No scores are inferred from comment counts.
+
+To refresh a summary after a missed event, run **Summarize PCSM documentation
+reviews** on main with the PR number. No Jira event is needed.
+
+### Optional independent benchmark
+
+The offline pilot remains separate for comparison with independent human results.
+Use one original draft per ticket, in delivery order. For stacked drafts, assess
+the first PR and count omissions even if a later PR covers them. Do not enter AI
+estimates as human results. Unknown technical items count in the denominator.
+Critical failures prevent a passing result. Report failed deliveries separately.
 
 The worker checks shell and JSON syntax, compares API examples against available
 implementation evidence during the coverage pass, runs Vale and the strict MkDocs build,
