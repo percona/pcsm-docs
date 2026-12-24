@@ -1,0 +1,108 @@
+import unittest
+from unittest.mock import patch
+
+import assessment as a
+import review_feedback as feedback
+import worker
+
+URL = 'https://github.com/percona/percona-clustersync-mongodb/pull/1'
+PATH = 'docs/start.md'
+EXAMPLE = 'export PCSM_SOURCE_URI='
+PROOF = 'viper.BindEnv("source", "PCSM_SOURCE_URI")'
+SHA = 'b' * 40
+
+
+class Assessment(unittest.TestCase):
+    def setUp(self):
+        self.evidence = {'jira': {'url': 'jira'}, 'allowed_claim_sources': [URL, 'jira'],
+                         'implementation_prs': [{'pr': {'html_url': URL},
+                                                 'files': [{'patch': '+' + PROOF}]}]}
+        self.proposal = {'claims': [{'claim': 'Source variable', 'source': URL,
+                                     'locator': 'config/config.go'}], 'summary': 'Example'}
+        self.changes = {PATH: 'Start\n' + EXAMPLE + 'value'}
+        self.verdict = {'rating': 'supported', 'file': PATH, 'excerpt': EXAMPLE,
+                        'source_excerpt': PROOF, 'reason': 'Matches the variable name', 'critical': False}
+
+    def model(self, data, prompt, schema):
+        return {k: dict(self.verdict) for k in data['checks']}
+
+    def rows(self):
+        return a.predict(self.model, self.proposal, self.evidence, self.changes)
+
+    def test_proof_and_no_checklist(self):
+        self.proposal['_estimate'] = self.rows()
+        text = worker.draft_body({'issue': {'key': 'PCSM-1'}, 'release': '1.2.0', 'sha': 'base'},
+                                 self.proposal, SHA)
+        for part in (f'/blob/{SHA}/{PATH}#L2', PROOF, URL, '1/1', '5/5'):
+            self.assertIn(part, text)
+        self.assertNotIn('[ ]', text)
+
+    def test_missing_or_wrong_evidence(self):
+        for patch_text in ['-' + PROOF, '+a different setting']:
+            self.evidence['implementation_prs'][0]['files'][0]['patch'] = patch_text
+            self.assertEqual(self.rows()[0]['rating'], 'unverified')
+            self.assertNotIn(PROOF, a.scorecard(self.rows(), SHA))
+        self.proposal['claims'][0]['source'] = 'jira'
+        self.evidence['jira']['description'] = PROOF
+        self.assertEqual(self.rows()[0]['rating'], 'unverified')
+
+    def test_no_draft_match_no_points(self):
+        for excerpt in ['pretend evidence', 'Start']:
+            self.verdict['excerpt'] = excerpt
+            self.assertTrue(all(r['rating'] == 'unverified' for r in self.rows()))
+            self.assertIn('Pending', a.scorecard(self.rows(), SHA))
+
+    def test_partial_unknown_and_critical(self):
+        rows = self.rows()
+        rows[0].update(rating='partial', critical=True)
+        rows[1]['rating'] = 'contradicted'
+        text = a.scorecard(rows, SHA)
+        self.assertIn('0.5/1 (50.00%)', text)
+        self.assertIn('4/5 (80.00%)', text)
+        self.assertIn('critical issue', text)
+        rows[2]['rating'] = 'unverified'
+        self.assertIn('60.00% to 80.00%', a.scorecard(rows, SHA))
+
+    def test_estimation_failure_does_not_block(self):
+        with patch.object(worker, 'model_response', side_effect=TimeoutError):
+            worker.estimate_draft(self.proposal, self.evidence, self.changes)
+        self.assertIsNone(self.proposal['_estimate'])
+        self.assertIn('unavailable', a.scorecard(None, SHA))
+
+
+class ReviewFeedback(unittest.TestCase):
+    note = {'id': 82, 'body': 'Check the default.', 'user': {'type': 'User', 'login': 'dev'}}
+    pr = {'head': {'repo': {'full_name': worker.REPO}, 'ref': 'automation/pcsm-1-x'},
+          'body': worker.AUTOMATION_PR_MARKER}
+    prior = {'id': 99, 'user': {'type': 'Bot', 'login': 'github-actions[bot]'},
+             'body': a.MARKER + '\nold'}
+
+    def test_ignore_bots_dismissed_reviews_and_empty_approvals(self):
+        with patch.object(feedback, 'gh_pages', side_effect=[
+                [dict(self.note, state='DISMISSED'), dict(self.note, id=83, body='', state='APPROVED')],
+                [dict(self.note, pull_request_review_id=82)]]):
+            self.assertEqual(feedback.collect(7, [self.prior]), [])
+
+    def test_existing_summary_updated_with_link(self):
+        verdict = {'area': 'behavior', 'kind': 'question', 'excerpt': self.note['body']}
+        with patch.object(feedback, 'gh', return_value=self.pr) as gh, \
+                patch.object(feedback, 'gh_pages', side_effect=[[self.prior], [], [self.note]]), \
+                patch.object(feedback, 'model_response', return_value={'C0': verdict}):
+            feedback.update(7)
+            path, method, data = gh.call_args.args
+            self.assertEqual((path, method), ('issues/comments/99', 'PATCH'))
+            self.assertIn('/pull/7#discussion_r82', data['body'])
+            self.assertIn(self.note['body'], data['body'])
+
+    def test_reject_invented_comment(self):
+        with patch.object(feedback, 'model_response', return_value={
+                'C0': {'area': 'coverage', 'kind': 'positive', 'excerpt': 'Approved'}}):
+            text = feedback.summarize(7, [dict(self.note, anchor='issuecomment-82')])
+            self.assertIn('unverified', text)
+            self.assertNotIn('Approved', text)
+
+    def test_unrelated_pr_skipped(self):
+        with patch.object(feedback, 'gh', return_value=dict(self.pr, body='Other')), \
+                patch.object(feedback, 'gh_pages') as pages:
+            feedback.update(7)
+            pages.assert_not_called()
