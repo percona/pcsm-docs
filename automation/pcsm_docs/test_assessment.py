@@ -106,6 +106,17 @@ class Assessment(unittest.TestCase):
         self.verdict['rating'] = 'missing'
         self.assertTrue(all(r['rating'] == 'unverified' for r in self.rows()))
 
+    def test_coverage_target_is_inclusive_and_requires_verified_scope(self):
+        self.proposal['requirements'] = [dict(self.proposal['claims'][0], claim=str(i)) for i in range(10)]
+        rows = self.rows()
+        coverage = [r for r in rows if r['dimension'] == 'coverage']
+        for rating, expected in [('partial', 'meets target'), ('missing', 'below target'),
+                                 ('unverified', 'pending verification')]:
+            coverage[-1]['rating'] = rating
+            self.assertIn(f'Target 95% ({expected})', a.scorecard(rows, SHA))
+        self.assertIn('95% requirement coverage', a.scorecard(None, SHA))
+        self.assertIn('pending verification', a.scorecard(rows[:1], SHA))
+
     def test_incomplete_coverage_and_unknown(self):
         self.proposal['requirements'] = [dict(self.proposal['claims'][0], claim=name)
                                          for name in ('Source', 'Target')]

@@ -2,7 +2,7 @@
 import re
 from urllib.parse import quote
 
-from quality import EDITORIAL_CHECKS, EDITORIAL_TARGET, TECHNICAL_TARGET
+from quality import COVERAGE_TARGET, EDITORIAL_CHECKS, EDITORIAL_TARGET, TECHNICAL_TARGET
 
 REPO_URL = 'https://github.com/percona/pcsm-docs'
 MARKER = '<!-- pcsm-review-evidence:v1 -->'
@@ -169,14 +169,23 @@ def score(rows):
 
 def scorecard(rows, sha):
     if not rows:
-        return (f'AI estimate unavailable. Targets: {TECHNICAL_TARGET}% technical accuracy and '
+        return (f'AI estimate unavailable. Targets: {TECHNICAL_TARGET}% technical accuracy, '
+                f'{COVERAGE_TARGET}% requirement coverage and '
                 f'{EDITORIAL_TARGET}% editorial quality. Review the linked draft and sources directly.')
     def metric(name):
         return score([r for r in rows if r['dimension'] == name])
 
+    coverage = [r for r in rows if r['dimension'] == 'coverage']
+    if not coverage or any(r['rating'] == 'unverified' for r in coverage):
+        coverage_status = 'pending verification'
+    elif sum(POINTS[r['rating']] for r in coverage) * 100 >= COVERAGE_TARGET * len(coverage):
+        coverage_status = 'meets target'
+    else:
+        coverage_status = 'below target'
+
     lines = ['**AI estimates for the original draft** (advisory)',
              f'- Technical accuracy: {metric("accuracy")}. Target {TECHNICAL_TARGET}%.',
-             f'- Requirement coverage: {metric("coverage")}.',
+             f'- Requirement coverage: {metric("coverage")}. Target {COVERAGE_TARGET}% ({coverage_status}).',
              f'- Editorial quality: {metric("editorial")}. Target {EDITORIAL_TARGET}%.']
     if any(r['critical'] for r in rows):
         lines.append('**Potential critical issue. Engineering review required regardless of score.**')

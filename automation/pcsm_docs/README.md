@@ -265,7 +265,8 @@ the source or criterion, and the model's explanation.
   which can be unchanged. The model must explain what is missing. Missing pages,
   unsupported quotes or unavailable sources yield unverified, not zero.
   An empty inventory leaves coverage pending. Coverage is relative to that inventory,
-  so reviewers should check it against Jira. There is no coverage target yet.
+  so reviewers should check it against Jira. The coverage target is 95%. Missing requirements receive zero credit.
+  Any unverified coverage item keeps the assessment pending.
 * Editorial quality uses the five [existing criteria](quality.py): task clarity,
   structure, style, examples and links. Each rating needs a unique draft excerpt.
   A matching quote proves that the text exists. It cannot prove the interpretation,
@@ -277,7 +278,7 @@ Divide the points by the item count for each dimension separately. Unknown items
 stay in the denominator. Show both bounds by assigning each unknown 0 and then 1.
 With no verifiable items, show pending. For example, three supported items, one
 partial and one unknown give 3.5 to 4.5 points out of 5, or 70% to 90%.
-Targets remain 95% technical and 80% editorial. Treat any critical risk as
+Targets are 95% technical accuracy, 95% requirement coverage and 80% editorial quality. Treat any critical risk as
 requiring engineering review regardless of the estimate.
 
 Unavailable or oversized assessments (over 60 combined claims and requirements, model input limit
