@@ -100,18 +100,19 @@ The prompt's draft completeness and preservation checks require the model to act
 ticket's documentation notes name, correct statements of earlier behavior, keep accurate existing
 text, and cover privileges, delayed failures, status fields, warnings, and recovery when sources
 support them. The report lists named pages left unchanged and statements removed.
-The PR flags questions under “Needs dev confirmation.” Evidence gaps do not bypass exact-edit, source, Vale, or strict-build validation.
+The PR description shows **Needs dev confirmation** only for open questions. Evidence gaps do not bypass exact-edit, source, Vale, or strict-build validation.
 Bot summaries such as Qodo are not treated as technical evidence; humans resolve open questions.
 The worker never merges PRs or changes Jira status.
 
 Only operational failures, unsupported page or navigation changes, invalid edits, or failed strict
-builds stop PR creation. Uncertainty about a claim goes into the PR description and comments for
-human review instead.
+builds stop PR creation. The PR description flags unresolved claims for human review.
 
 ## Notifications
 
 The worker posts the outcome on the documentation PR through the GitHub comments API.
 The comment contains the Jira link, target release, backlink status, and workflow-run link. Human review is required; the worker does not process review feedback.
+The comment omits the confirmation reminder because reviewers can resolve questions and remove
+the section after publication. Check the current PR description for outstanding questions.
 A failed run posts a blocked outcome if a documentation PR is available.
 
 Progress and failures before PR creation appear in the GitHub Actions run summary.

@@ -436,6 +436,20 @@ class Guards(unittest.TestCase):
         self.assertIn('### First-draft quality scorecard', report)
         self.assertEqual(body.count('### Needs dev confirmation'), 1)
 
+    def test_confirmation_heading_requires_an_open_question(self):
+        info = {'issue': {'key': 'PCSM-1'}, 'release': '1.2.0', 'sha': 'base'}
+        proposal = self.proposal()
+        for render in (w.draft_body, w.draft_report):
+            with self.subTest(render=render.__name__):
+                proposal['clarifications'] = [
+                    'None.', 'N/A', 'No dev confirmation needed.', 'No developer confirmation is required.', '  ']
+                self.assertNotIn(w.SME_QUESTIONS_HEADING, render(info, proposal, 'draft'))
+                proposal['clarifications'].append('Which releases support this option?')
+                body = render(info, proposal, 'draft')
+                self.assertEqual(body.count(w.SME_QUESTIONS_HEADING), 1)
+                self.assertIn('Which releases support this option?', body)
+                self.assertNotIn('No dev confirmation needed.', body)
+
     def test_reject_unsafe_edit_paths_and_sources(self):
         for path in ['.github/workflows/main.yml', 'docs/../../secret.md', '/tmp/test.md', 'docs/new.md']:
             p = self.proposal()
@@ -826,17 +840,30 @@ class Notifications(unittest.TestCase):
         self.assertIn('actions/runs/1234', self.comments[0]['body'])
         self.assertIn('Draft review: human review is required', self.comments[0]['body'])
         self.assertIn('Jira backlink: verified', self.comments[0]['body'])
-        self.assertIn('See **Needs SME input before publication** in the PR description.', self.comments[0]['body'])
+        self.assertNotIn('Needs SME input before publication', self.comments[0]['body'])
         self.assertNotIn('Confirm checkpoint compatibility.', self.comments[0]['body'])
         self.assertIn('Confirm checkpoint compatibility.', self.pr['body'])
         self.notification()
         self.assertEqual(len(self.writes), 1)
         self.assertEqual(self.state.data['stages']['notification_comment'], 'verified')
 
-    def test_comment_omits_sme_pointer_when_pr_has_no_questions(self):
+    def test_resolving_a_question_does_not_leave_a_stale_comment(self):
+        self.pr['body'] = '### Needs dev confirmation\n\n- Confirm checkpoint compatibility.'
+        self.notification()
         self.pr['body'] = 'Documentation draft with no open questions.'
         self.notification()
-        self.assertNotIn('Needs SME input before publication', self.comments[0]['body'])
+        self.assertEqual(len(self.writes), 1)
+        self.assertNotIn('Needs dev confirmation', self.comments[0]['body'])
+        self.assertNotIn('Confirm checkpoint compatibility.', self.comments[0]['body'])
+
+    def test_reconcile_removes_old_pointer_in_place(self):
+        self.notification()
+        original = self.comments[0]['body']
+        self.comments[0]['body'] += '\n\nSee **Needs dev confirmation** in the PR description.'
+        self.pr['body'] = ''
+        self.notification()
+        self.assertEqual(self.writes[-1], ('issues/comments/321', 'PATCH'))
+        self.assertEqual(self.comments[0]['body'], original)
 
     def test_timeout_after_successful_post_is_reconciled_without_resend(self):
         self.timeout_after_write = True
