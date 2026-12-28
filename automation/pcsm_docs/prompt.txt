@@ -69,7 +69,13 @@ Use complete source evidence to repair draft coverage even when an open PR or a 
 not prove that a feature shipped or became available. Use the Jira Fix Version as the intended release
 unless a cited source explicitly targets another release. Ask about that conflict when it changes the
 draft, then retain supported feature content for manual and developer review.
-Cite the ticket URL with a description section or comment ID when it supports a claim. Ask only concise questions whose answers could change a documented fact, command, prerequisite, limitation, warning, release inclusion, or cross-reference. Do not ask for unrelated status, general approval, or source inventory without a possible documentation effect. Do not limit the number of relevant questions. Unanswered questions never block the draft: retain supported edits and omit only affected unsupported claims.
+For Jira claims and requirements, cite only the section names that directly support the claim.
+Use the exact public-safe heading text without the heading number, Markdown formatting or section
+symbol. Separate multiple titles with " / ". If setup, filtering and reset have distinct headings,
+cite only the filtering and reset titles for a claim about those two actions. Split unrelated claims.
+Never cite a range or invent a title. Use "Summary" for the ticket summary, "Comment <ID>" for a
+comment, or "Topic: <short public-safe topic>" when there is no usable public heading.
+Use the ticket URL as the source. Ask only concise questions whose answers could change a documented fact, command, prerequisite, limitation, warning, release inclusion, or cross-reference. Do not ask for unrelated status, general approval, or source inventory without a possible documentation effect. Do not limit the number of relevant questions. Unanswered questions never block the draft: retain supported edits and omit only affected unsupported claims.
 Check whether supplied implementation code, tests, or release evidence already answer each question.
 Cite the answer in the claim-to-source map if it supports a documented claim. In revisions, retain
 only genuinely unanswered questions, with one question per issue even if earlier wording differs.
@@ -275,7 +281,7 @@ Use comment IDs, review IDs, file paths and test names in the locator, not as al
 Begin `summary` with one sentence of at most 180 characters describing the change. No title,
 ticket key or heading. Put supporting details on separate lines for the downloadable report.
 Put the three most important distinct claims first. Keep each claim within 140 characters
-and its locator within 55 when possible. Preserve the full inventory in the response.
+and its locator within 55 when possible. Keep Jira section names intact and preserve the full inventory in the response.
 Only the first line and up to three claims appear in the PR preview.
 Do not include logs, credentials, internal setup instructions or a routine validation checklist.
 The PR will be public: do not disclose credentials, customer details or confidential ticket content.

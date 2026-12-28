@@ -66,6 +66,12 @@ Baseline alerts match only unchanged lines and column spans, accounting for shif
 The worker builds baseline and updated documentation in containers without service credentials or network access.
 The draft description links to Jira and shows a one-sentence summary, up to three claims with
 their sources and up to two open questions. **Checks and full evidence** opens the workflow run.
+Jira citations name the sections that directly support each claim. For example, a claim about
+filtering and reset might cite **Filter collections / Reset replication**. The worker checks
+the titles against the ticket headings and requests corrections for numeric references or
+unknown headings. For unstructured or sensitive sections, use a short public topic label.
+Comment IDs and implementation file references retain their original meaning.
+
 The `documentation-evidence` artifact contains the complete source map,
 file review, questions and scorecard. Each draft in a stack has its own Markdown file.
 The run summary also shows each report up to 350,000 bytes.
