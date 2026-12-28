@@ -33,7 +33,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from assessment import jira_text as jira_content, predict, scorecard
 from page_scan import cleanup_version, notice_changes, release_pages, scan_targets
 from quality import broken_rendered_links
-from versioned_docs import VersionedDocsError, selector_changes, selector_requested, WORKFLOW as VERSIONED_DOCS_WORKFLOW
+from versioned_docs import VersionedDocsError, selector_changes, selector_requested
 
 SITE = 'https://perconadev.atlassian.net'
 REPO = 'percona/pcsm-docs'
@@ -3087,37 +3087,34 @@ def draft_version_selector(info, evidence, checkout, root):
     except VersionedDocsError as exc:
         raise Blocked(str(exc)) from None
     if not changes:
-        raise Blocked('The version selector configuration, release metadata, and publishing workflow are already present.')
+        raise Blocked('The release already has the version selector changes.')
 
     image = build_image(checkout, root)
     build_docs(checkout, root / 'baseline', image)
-    for name, content in changes.items():
-        path = checkout / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding='utf-8')
+    if any(name.endswith('.md') for name in changes):
+        validate_changed_markdown(checkout, changes)
+    else:
+        for name, content in changes.items():
+            (checkout / name).write_text(content, encoding='utf-8')
     build_docs(checkout, root / 'site', image)
     validate_rendered_links(root / 'baseline', root / 'site')
 
     jira_url = evidence['jira']['url']
     pbm = 'https://github.com/percona/pbm-docs/blob/c178d38f2a4647765f236dd8af67abb11d0bc2b5/'
     claims = [
-        {'claim': 'Enable Material’s Mike provider for the PCSM selector.',
-         'source': pbm + 'mkdocs-base.yml', 'locator': 'extra.version.provider'},
-        {'claim': 'Use the full Jira release in variables.yml and the major.minor label in the selector.',
+        {'claim': 'Enable the version selector and set the release label.',
          'source': jira_url, 'locator': 'Release branches and version metadata'},
-        {'claim': 'Build both reviewed source revisions, keep the current default until cutover, and publish the generated version metadata.',
-         'source': jira_url, 'locator': 'Publishing workflow and hosting'},
+        {'claim': 'Explain version switching and link to the release notes.',
+         'source': jira_url, 'locator': 'Acceptance criteria'},
+        {'claim': 'Avoid requests for missing local stylesheets and fonts.',
+         'source': jira_url, 'locator': 'MkDocs configuration'},
     ]
     proposal = {
         '_versioned_docs': True,
         '_quality_sources': [pbm + 'mkdocs-base.yml', pbm + '.github/workflows/main.yaml'],
-        'summary': ('Configure the PCSM documentation version selector and publishing workflow. '
-                    'The release branch passed the strict MkDocs build and relative-link comparison.\n\n'
-                    'For the two-version preview, use the reviewed previous release commit and this draft head. '
-                    'Run `automation/pcsm_docs/versioned_docs.py` after installing the docs dependencies, '
-                    'or use the documented GitHub workflow once its file is available on `main`. '
-                    'Keep `latest` on the previous release during preview and verify both version paths, '
-                    'equivalent-page switching, the fallback page, and the previous release-note URL.'),
+        'summary': ('Configure the version selector, update the Versions section and fix missing asset references.\n\n'
+                    'Use the versioned documentation workflow on main to preview the two reviewed revisions. '
+                    'Keep the previous release as latest until cutover.'),
         'claims': claims,
         'requirements': claims + [{'claim': 'Verify both builds, their selector entries, and existing URLs in a shared preview.',
                                    'source': jira_url, 'locator': 'Acceptance criteria'}],
@@ -3397,15 +3394,9 @@ def publish(info, proposal, changes, state, event, source_prs=()):
     state.data['head'] = head
     state.data['stages']['publication'] = 'starting'
     state.save()
-    try:
-        new_commit = create_draft_commit(info['issue']['key'], info['sha'], changes)
-        # A pre-existing head is never overwritten. Reconcile an interrupted run manually.
-        gh('git/refs', 'POST', {'ref': 'refs/heads/' + head, 'sha': new_commit})
-    except ApiError as exc:
-        if VERSIONED_DOCS_WORKFLOW in changes and exc.status in {403, 404, 422}:
-            job_summary('For a draft changing a workflow, verify the PCSM GitHub App has repository Workflows write '
-                        'access and check the draft branch rules before retrying.')
-        raise
+    new_commit = create_draft_commit(info['issue']['key'], info['sha'], changes)
+    # A pre-existing head is never overwritten. Reconcile an interrupted run manually.
+    gh('git/refs', 'POST', {'ref': 'refs/heads/' + head, 'sha': new_commit})
     description = 'versioned documentation setup' if proposal.get('_versioned_docs') else 'feature documentation'
     title = '[Automation] [Doc] ' + info['issue']['key'] + ': ' + description
     pr = gh('pulls', 'POST', {'head': head, 'base': info['base'], 'draft': True,

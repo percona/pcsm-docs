@@ -4,14 +4,27 @@ import argparse
 import gzip
 import json
 from pathlib import Path
+from urllib.parse import quote
 import re
 import subprocess
 import tempfile
 
 
-WORKFLOW = '.github/workflows/publish-docs.yml'
-WORKFLOW_TEMPLATE = Path(__file__).with_name('publish-versioned-docs.yml')
-WORKFLOW_MARKER = '# Managed by PCSM documentation automation.'
+ABOUT = 'docs/about-docs.md'
+DESIGN = 'docs/css/design.css'
+OLD_GUIDE = (
+    'We recommend you to run the latest version of {{pcsm.short}} to receive all bug fixes and '
+    'benefit from the new features. For this reason, the documentation always reflects the latest '
+    '{{pcsm.short}} version. \n\nTo track feature changes, an additional version indication is added '
+    'where a feature appeared or a change was introduced. Please also take a look at the release '
+    'notes for detailed information.'
+)
+VERSION_GUIDE = (
+    'Use the version selector at the top of the page to choose the documentation for your '
+    '{{pcsm.short}} version. If the page is unavailable in that version, the selector opens '
+    'the documentation home page for that version.\n\n'
+    'See the [release notes](release-notes.md) for new features, changes, and bug fixes.'
+)
 LOCAL_PUBLISH_BRANCH = 'pcsm-versioned-docs-build'
 RELEASE = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
 RELEASE_LINE = re.compile(r"(?m)^release:[ \t]*(['\"]?)([0-9]+\.[0-9]+\.[0-9]+)\1([ \t]*(?:#[^\n]*)?)$")
@@ -55,29 +68,73 @@ def with_mike_provider(content):
     return content[:offset] + '  version:\n    provider: mike\n' + content[offset:]
 
 
+def version_guide(content):
+    """Replace only the known obsolete guidance. Keep unrelated editorial changes."""
+    section = re.search(r'(?ms)^## Versions[ \t]*\n(.*?)(?=^## |\Z)', content)
+    if not section:
+        raise VersionedDocsError('Missing Versions section in about-docs.md.')
+    old = section[1].strip()
+    if old != OLD_GUIDE:
+        if 'the documentation always reflects the latest' in old:
+            raise VersionedDocsError('Review the modified Versions section in about-docs.md.')
+        return content
+    return content[:section.start(1)] + '\n' + VERSION_GUIDE + '\n\n' + content[section.end():]
+
+
 def selector_changes(checkout, release):
-    """Build the draft from fixed transformations and a reviewed workflow template."""
+    """Generate only release content. The manual preview workflow lives on main."""
     if not RELEASE.fullmatch(release):
         raise VersionedDocsError('A version selector draft requires a major.minor.patch Jira Fix Version.')
-    paths = ('mkdocs-base.yml', 'variables.yml', WORKFLOW)
     originals = {}
-    for name in paths:
+    for name in ('mkdocs-base.yml', 'variables.yml', ABOUT, DESIGN):
         path = checkout / name
-        if not path.resolve().is_relative_to(checkout.resolve()) or path.is_symlink():
+        if path.resolve() != checkout.resolve() / name:
             raise VersionedDocsError('Version selector files must be regular paths in the documentation checkout.')
-        if path.exists():
+        if path.is_file():
             originals[name] = path.read_text(encoding='utf-8')
-    if any(name not in originals for name in paths[:2]):
-        raise VersionedDocsError('The release checkout must contain mkdocs-base.yml and variables.yml.')
-    workflow = WORKFLOW_TEMPLATE.read_text(encoding='utf-8')
-    if WORKFLOW in originals and not originals[WORKFLOW].startswith(WORKFLOW_MARKER + '\n'):
-        raise VersionedDocsError('A separately maintained publish-docs.yml workflow requires manual review.')
+    if not {'mkdocs-base.yml', 'variables.yml', ABOUT} <= originals.keys():
+        raise VersionedDocsError('The release needs mkdocs-base.yml, variables.yml and docs/about-docs.md.')
     variables = originals['variables.yml']
     marked = release_value(variables)
-    candidates = {'mkdocs-base.yml': with_mike_provider(originals['mkdocs-base.yml']),
+    config = with_mike_provider(originals['mkdocs-base.yml'])
+    for asset in ('css/percona.css', 'css/landing.css'):
+        if not (checkout / 'docs' / asset).is_file():
+            config = re.sub(r'(?m)^  - ' + re.escape(asset) + r'[ \t]*\n', '', config)
+    candidates = {'mkdocs-base.yml': config,
                   'variables.yml': variables[:marked.start(2)] + release + variables[marked.end(2):],
-                  WORKFLOW: workflow}
-    return {name: body for name, body in candidates.items() if body != originals.get(name)}
+                  ABOUT: version_guide(originals[ABOUT])}
+    if DESIGN in originals:
+        # Keep installed fonts and the existing fallback stack. Avoid requests for missing files.
+        def font_source(match):
+            if (checkout / 'docs/fonts' / match[1]).is_file():
+                return match[0]
+            return 'src: local("' + match[1][:-4] + '");'
+        candidates[DESIGN] = re.sub(r'src: url\("\.\./fonts/(Poppins-[A-Za-z]+\.ttf)"\);',
+                                    font_source, originals[DESIGN])
+    return {name: body for name, body in candidates.items() if body != originals[name]}
+
+
+REDIRECT_MARKER = '<!-- PCSM legacy page -->'
+
+
+def legacy_redirects(tree, default):
+    """Map unversioned bookmarks to the same page under latest, relative to the site prefix."""
+    for page in sorted((tree / default).rglob('*.html')):
+        relative = page.relative_to(tree / default)
+        if relative.as_posix() in ('index.html', '404.html') or page.is_symlink():
+            continue
+        path = tree / relative
+        if (relative.parts[0] == 'latest' or RELEASE.fullmatch(relative.parts[0]) or
+                path.resolve() != tree.resolve() / relative):
+            raise VersionedDocsError('Legacy path overlaps a version or alias.')
+        if path.exists() and not path.read_text(encoding='utf-8').startswith(REDIRECT_MARKER):
+            raise VersionedDocsError(f'Refusing to replace an existing page at {relative}.')
+        target = '../' * (len(relative.parts) - 1) + 'latest/' + quote(relative.as_posix())
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'{REDIRECT_MARKER}\n<!doctype html><meta charset="utf-8"><title>Redirecting</title>\n'
+                        f'<script>location.replace("{target}" + location.search + location.hash)</script>\n'
+                        f'<noscript><meta http-equiv="refresh" content="0; url={target}"></noscript>\n'
+                        f'<a href="{target}">Open documentation</a>\n', encoding='utf-8')
 
 
 def git(checkout, *args):
@@ -124,8 +181,10 @@ def build_versions(checkout, previous_sha, release_sha, latest, output):
                 git(checkout, 'branch', '--no-track', LOCAL_PUBLISH_BRANCH, 'refs/remotes/origin/publish')
             expected = {}
             for name, (source, _) in sources.items():
-                config = source / 'mkdocs-base.yml'
-                config.write_text(with_mike_provider(config.read_text(encoding='utf-8')), encoding='utf-8')
+                # Apply shared navigation and asset fixes in temporary worktrees only.
+                release = '.'.join(map(str, versions[name]))
+                for path, content in selector_changes(source, release).items():
+                    (source / path).write_text(content, encoding='utf-8')
                 major, minor, _ = versions[name]
                 series = f'{major}.{minor}'
                 slot = f'{series}.0'
@@ -140,8 +199,11 @@ def build_versions(checkout, previous_sha, release_sha, latest, output):
             worktrees.append(published_tree)
             for slot in expected:
                 normalize_homepage_sitemap(published_tree / slot / 'sitemap.xml', slot)
-            if git(published_tree, 'status', '--porcelain'):
-                git(published_tree, 'commit', '-am', 'Normalize sitemap roots for the version selector')
+            default = next(slot for slot, (_, active) in expected.items() if active)
+            legacy_redirects(published_tree, default)
+            git(published_tree, 'add', '--all')
+            if git(published_tree, 'diff', '--cached', '--name-only'):
+                git(published_tree, 'commit', '-m', 'Normalize sitemaps and preserve legacy documentation links')
             published = {entry['version']: entry for entry in json.loads(
                 git(checkout, 'show', f'{LOCAL_PUBLISH_BRANCH}:versions.json'))}
             for slot, (title, has_latest) in expected.items():

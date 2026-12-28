@@ -192,9 +192,9 @@ The generated documentation PR targets the ticket's Fix version branch.
 
 ### Version selector tickets
 
-Use a `[Doc]` title containing `version selector` and describe the requested changes to `mkdocs-base.yml`, `variables.yml`, and `.github/workflows/`. Set **Needs Doc** to **Yes** and use the target release as the sole Fix Version. The worker uses the Jira requirements and the repository's PBM-style selector recipe for this change. It enables Material's Mike provider, sets the release in `variables.yml`, and adds the reviewed `publish-docs.yml` template. The draft uses the existing release-branch validation and Jira backlink.
+Use a `[Doc]` title containing `version selector` and describe the requested changes to `mkdocs-base.yml`, `variables.yml`, and `.github/workflows/`. Set **Needs Doc** to **Yes** and use the target release as the sole Fix Version. The release draft enables the selector, sets the full release version, updates the Versions section and removes requests for known missing assets. The automation app only writes documentation and configuration to the release draft. It does not need permission to modify workflows.
 
-The PCSM documentation GitHub App needs **Workflows: write** on `pcsm-docs` to open a draft that includes `.github/workflows/publish-docs.yml`. Existing Markdown-only drafts keep their normal validation and publication path.
+The manual **Build PCSM versioned documentation** workflow runs on `main` alongside its Python builder. Choose **preview** and provide both reviewed commit SHAs. Keep **latest** on **previous** until the release is approved. The builder stages the navigation and asset fixes in temporary worktrees for both versions without changing the source commits.
 
 To preview both series before merging the selector draft, fetch the reviewed earlier release commit and the draft head. Run the following command from a fresh repository checkout after installing `requirements.txt` and configuring a local Git author for Mike commits.
 
@@ -206,7 +206,7 @@ python automation/pcsm_docs/versioned_docs.py \
 
 Extract `site.tar` and serve the resulting directory. Check `versions.json`, switching in both directions, the fallback for a missing destination page, and direct links to the previous release notes and `latest`. Mike uses the release value in each source to keep patch releases in the same version slot. The preview builder normalizes the version homepage entries in the sitemap so Material can find equivalent pages while keeping existing `.html` links. Use a fresh checkout for each invocation because the preview creates a local build branch.
 
-After both preview builds pass review, promote the generated workflow to `main` to enable **Build PCSM versioned documentation** in GitHub Actions. The default mode uploads a preview. Select **publish** from `main` to push the reviewed build to `publish`. Keep `latest` on the previous release until the new release is approved, then select `release` for the alias. Verify that the hosting service serves `publish` and preserves explicit version paths and legacy links.
+For release publication, dispatch **publish** on main with reviewed inputs. Only that job needs repository contents write access to push the generated branch. Set Render to serve the root of the publish branch under the PCSM site prefix. Preserve symlinks or map the latest alias to its selected version. Serve files before any fallback rule. Mike redirects the site root to latest. Static HTML redirects keep old bookmarks, query strings and fragments working under the site prefix. Do not redirect explicit version paths or latest back to the root.
 
 ## Jira rule and API destination
 
