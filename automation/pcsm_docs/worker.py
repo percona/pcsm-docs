@@ -3537,6 +3537,8 @@ def draft_body(info, proposal, draft_sha):
         link = f'[{label}](<{source}>)' if len(source) <= 280 else 'See full report'
         lines.append(f"| {compact_text(item['claim'], 140)} | {link} · {locator} |")
 
+    if proposal.get('_checks'):
+        lines.extend(['', compact_text(proposal['_checks'], 210)])
     report = draft_report(info, proposal, draft_sha)
     if run:
         lines.extend(['', f'[Checks and full evidence]({run})'])

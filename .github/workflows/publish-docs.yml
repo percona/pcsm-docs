@@ -95,3 +95,15 @@ jobs:
           git fetch "$RUNNER_TEMP/versioned-docs/publish.bundle" \
             refs/heads/pcsm-versioned-docs-build:refs/heads/pcsm-versioned-docs-build
           git push origin refs/heads/pcsm-versioned-docs-build:refs/heads/publish
+
+  render-staging:
+    needs: preview
+    if: inputs.mode == 'preview' && vars.PCSM_RENDER_STAGING_URL != ''
+    uses: ./.github/workflows/render-staging.yml
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      previous_sha: ${{ inputs.previous_sha }}
+      release_sha: ${{ inputs.release_sha }}
+      latest: ${{ inputs.latest }}

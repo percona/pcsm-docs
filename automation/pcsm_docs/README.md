@@ -210,6 +210,21 @@ python automation/pcsm_docs/versioned_docs.py \
 
 Extract `site.tar` and serve the resulting directory. Check `versions.json`, switching in both directions, the fallback for a missing destination page, and direct links to the previous release notes and `latest`. Mike uses the release value in each source to keep patch releases in the same version slot. The preview builder normalizes the version homepage entries in the sitemap so Material can find equivalent pages while keeping existing `.html` links. Use a fresh checkout for each invocation because the preview creates a local build branch.
 
+#### Render checks in draft descriptions
+
+New drafts include a short summary of the documentation checks. Set the repository variable `PCSM_RENDER_STAGING_URL` to the separate PCSM staging site on Render, including `/percona-clustersync-for-mongodb/`. The **Check PCSM Render staging** workflow reads the deployed site. It never deploys it.
+
+The snapshot on `staging/pcsm-version-preview` must record the two source series in its commit message, older first. Use full commit hashes in place of the placeholders. For a combined preview, join the release hashes with ` and `.
+
+```text
+1.2 source <previous-sha>
+1.3 sources <first-draft-sha> and <second-draft-sha>
+```
+
+The documentation workflow checks new drafts, and the versioned preview workflow checks its pinned sources. If staging updates later, send a `pcsm-render-staging-ready` repository dispatch after deployment or run **Check PCSM Render staging** on `main`. The standalone check expects `latest` to point to the previous series.
+
+The check compares page content, selector files, sitemaps and version metadata against the snapshot, then runs Chrome on Render. Only successful checks on `main` can add links and results to matching open automation PRs. Review branches show the proposed results in the run summary. A different head, a failed check or a hand-written Render section leaves the description alone.
+
 #### Publish and verify the site
 
 1. After release approval, run **publish** on `main` with reviewed inputs. Only the publish job needs repository contents write access. Confirm that the `publish` branch contains `versions.json`, both release directories, and the default alias.

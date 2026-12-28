@@ -110,7 +110,8 @@ def check(base, previous, release, latest):
             print('No release-only page in the sitemaps. Fallback not exercised.')
         browser.close()
         if errors:
-            raise RuntimeError(f'Local resource errors: {errors[:5]}')
+            raise RuntimeError(f'Preview resource errors: {errors[:5]}')
+        return bool(unique)
 
 
 if __name__ == '__main__':

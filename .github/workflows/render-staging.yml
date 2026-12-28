@@ -1,0 +1,70 @@
+name: Check PCSM Render staging
+
+on:
+  workflow_call:
+    inputs:
+      drafts:
+        type: string
+      previous_sha:
+        type: string
+      release_sha:
+        type: string
+      latest:
+        type: string
+        default: previous
+  workflow_dispatch:
+  repository_dispatch:
+    types: [pcsm-render-staging-ready]
+
+permissions:
+  contents: read
+
+env:
+  PCSM_RENDER_STAGING_URL: ${{ vars.PCSM_RENDER_STAGING_URL }}
+  DRAFTS: ${{ inputs.drafts }}
+  PREVIOUS_SHA: ${{ inputs.previous_sha }}
+  RELEASE_SHA: ${{ inputs.release_sha }}
+  LATEST: ${{ inputs.latest || 'previous' }}
+
+jobs:
+  verify:
+    if: vars.PCSM_RENDER_STAGING_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      revision: ${{ steps.check.outputs.revision }}
+      pages: ${{ steps.check.outputs.pages }}
+      fallback: ${{ steps.check.outputs.fallback }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.56.0
+      - name: Compare the staged pages and verify navigation in Chrome
+        id: check
+        run: python automation/pcsm_docs/render_staging.py verify
+
+  report:
+    needs: verify
+    if: github.repository == 'percona/pcsm-docs' && github.ref == 'refs/heads/main' && needs.verify.outputs.revision != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency: pcsm-render-staging-report
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Update matching automation PR descriptions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ needs.verify.outputs.revision }}
+          PAGES: ${{ needs.verify.outputs.pages }}
+          FALLBACK: ${{ needs.verify.outputs.fallback }}
+        run: python automation/pcsm_docs/render_staging.py publish

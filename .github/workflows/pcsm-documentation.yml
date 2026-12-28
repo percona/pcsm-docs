@@ -191,3 +191,13 @@ jobs:
             fi
           done
           exit "$result"
+
+  render-staging:
+    needs: process
+    if: needs.process.outputs.editorial_prs != '' && vars.PCSM_RENDER_STAGING_URL != ''
+    uses: ./.github/workflows/render-staging.yml
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      drafts: ${{ needs.process.outputs.editorial_prs }}
