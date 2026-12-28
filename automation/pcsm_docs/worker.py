@@ -73,6 +73,7 @@ MAX_MODEL_INPUT_CHARS = 500_000
 MAX_DOCUMENTATION_CONTEXT_CHARS = 80_000
 MAX_SIBLING_CONTEXT_CHARS = 16_000
 MAX_RELATED_COVERAGE_CHARS = 24_000
+CONTRIBUTOR_GUIDE = 'CONTRIBUTING.md'
 CORE_DOCUMENTATION = ('docs/api.md', 'docs/pcsm-commands.md', 'docs/install/usage.md')
 COVERAGE_REVIEW_DOCUMENTATION = CORE_DOCUMENTATION + (
     'docs/install/authentication.md', 'docs/intro.md', 'docs/multiple-targets.md', 'docs/upgrade.md')
@@ -1698,8 +1699,10 @@ def apply_edits(files, proposal, allowed_sources, requested=()):
     output = dict(files)
     for edit in proposal['edits']:
         path = edit['path']
-        if (not path.startswith('docs/') or not path.endswith('.md') or '..' in PurePosixPath(path).parts
-                or '\\' in path or path not in files):
+        named_guide = path == CONTRIBUTOR_GUIDE and path in requested
+        docs_page = path.startswith('docs/') and path.endswith('.md')
+        if (not (docs_page or named_guide) or path not in files
+                or '..' in PurePosixPath(path).parts or '\\' in path):
             raise Blocked('Draft changed a forbidden or new path.')
         old, new = edit['old'], edit['new']
         if not old or not new or old == new or output[path].count(old) != 1:
@@ -1882,8 +1885,12 @@ def jira_documentation_links(ticket):
         path = unquote(re.split(r'[?#]', url, 1)[0]).rstrip('.,;:')
         repo = f'https://github.com/{REPO}/blob/'
         if path.startswith(repo):
-            # Branch names can contain slashes. Ignore the linked branch or SHA.
-            match = re.search(r'/(docs/[\w./-]+\.md|CONTRIBUTING\.md)$', path[len(repo):])
+            # Require an unambiguous root link for the only editable file outside docs/.
+            revision, _, filename = path[len(repo):].partition('/')
+            if revision and revision not in ('.', '..') and filename == CONTRIBUTOR_GUIDE:
+                links.add(CONTRIBUTOR_GUIDE)
+            # Branch names for docs/ links can contain slashes.
+            match = re.search(r'/(docs/[\w./-]+\.md)$', path[len(repo):])
             if match and '..' not in match[1].split('/'):
                 links.add(match[1])
         for prefix in EXCLUDED_UPSTREAM_PATHS:
@@ -1912,6 +1919,8 @@ def jira_documentation_paths(files, evidence, documents):
         if '..' in ref.split('/'):
             continue
         path = re.sub(r'\.html$', '.md', ref)
+        if path == CONTRIBUTOR_GUIDE and ref != CONTRIBUTOR_GUIDE:
+            continue
         if path in files or path in documents:
             requested.add(path)
         elif len(aliases.get(path, ())) == 1:
@@ -3088,9 +3097,9 @@ def draft_and_build(info, evidence, root):
     if unavailable or (evidence.get('implementation_prs') and not implementation_docs):
         evidence['implementation_docs_unavailable'] = True
     context = {}
-    for name in ('variables.yml', 'mkdocs.yml', 'mkdocs-base.yml', 'AGENTS.md', '.vale.ini', 'CONTRIBUTING.md'):
+    for name in ('variables.yml', 'mkdocs.yml', 'mkdocs-base.yml', 'AGENTS.md', '.vale.ini', CONTRIBUTOR_GUIDE):
         p = checkout / name
-        if p.exists():
+        if p.is_file() and not p.is_symlink():
             context[name] = p.read_text()
     for p in checkout.rglob('AGENTS.md'):
         context[str(p.relative_to(checkout))] = p.read_text()
@@ -3100,6 +3109,9 @@ def draft_and_build(info, evidence, root):
             if p.is_file() and not p.is_symlink():
                 context[str(p.relative_to(checkout))] = p.read_text()
     evidence['documentation_index'] = select_documentation(files, evidence, context)
+    # Guidance is always visible, but only the named release guide can enter the edit set.
+    if CONTRIBUTOR_GUIDE in evidence['jira_documentation'] and CONTRIBUTOR_GUIDE in context:
+        files[CONTRIBUTOR_GUIDE] = context[CONTRIBUTOR_GUIDE]
     evidence['documentation'] = context
     if evidence['jira_documentation']:
         job_summary('Jira files supplied from the release checkout: ' + ', '.join(evidence['jira_documentation']))
