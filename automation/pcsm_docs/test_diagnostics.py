@@ -1,6 +1,8 @@
 """Failure diagnostics must remain useful without exposing credentials or markup."""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from email.message import Message
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -8,11 +10,65 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import worker as w
 
 
 class Diagnostics(unittest.TestCase):
+    def test_github_write_failure_reports_only_sanitized_diagnostics(self):
+        url = 'https://api.github.com/repos/percona/pcsm-docs/git/refs?private=private-query'
+        headers = Message()
+        headers['X-GitHub-Request-Id'] = '34AB:6789:TEST'
+        headers['X-Accepted-GitHub-Permissions'] = 'contents=write,workflows=write'
+        payload = io.BytesIO(json.dumps({'message': 'Workflow update rejected. runner-token ghs_example123 '
+                                                   'https://user:password@example.org/path?q=secret-value\n'
+                                                   '::warning::injected <script>alert(1)</script>',
+                                        'errors': [{'message': 'private-draft-body'}]}).encode())
+        error = HTTPError(url, 403, 'Forbidden', headers, payload)
+        with patch.object(w, 'build_opener') as opener, patch.object(w, 'time') as clock, \
+                patch.object(w, 'job_summary') as summary, redirect_stderr(io.StringIO()) as log:
+            opener.return_value.open.side_effect = error
+            with self.assertRaises(w.ApiError) as raised:
+                w.api(url, 'runner-token', 'POST', {'body': 'private-request-body'})
+            summary.assert_not_called()
+            self.assertNotIn('git/refs', str(raised.exception))
+            w.report_worker_failure(raised.exception)
+        self.assertEqual(raised.exception.status, 403)
+        self.assertTrue(payload.closed)
+        opener.return_value.open.assert_called_once()
+        clock.sleep.assert_not_called()
+        for output in (log.getvalue(), summary.call_args.args[0]):
+            self.assertIn('POST /repos/percona/pcsm-docs/git/refs returned HTTP 403', output)
+            self.assertIn('34AB:6789:TEST', output)
+            self.assertIn('contents=write,workflows=write', output)
+            self.assertIn('Workflow update rejected.', output)
+            for private in ('runner-token', 'ghs_example123', 'private-query', 'user:password',
+                            'secret-value', 'private-draft-body', 'private-request-body'):
+                self.assertNotIn(private, output)
+        self.assertNotIn('::warning::', log.getvalue())
+        self.assertIn('&lt;script&gt;', summary.call_args.args[0])
+
+    def test_github_invalid_response_retains_the_endpoint_without_the_body(self):
+        url = 'https://api.github.com/repos/percona/pcsm-docs/git/commits'
+        for body in (b'<html>private page text</html>', b'{"message":"' + b'sensitive payload ' * 500 + b'"}'):
+            with self.subTest(size=len(body)):
+                error = HTTPError(url, 403, 'Forbidden', {}, io.BytesIO(body))
+                details = w.github_error_diagnostic(url, 'POST', '', error)
+                self.assertEqual(details, 'GitHub API POST /repos/percona/pcsm-docs/git/commits returned HTTP 403.')
+
+    def test_jira_error_does_not_publish_github_diagnostics(self):
+        url = 'https://perconadev.atlassian.net/rest/api/3/issue/PCSM-521'
+        error = HTTPError(url, 403, 'Forbidden', {}, io.BytesIO(b'{"message":"private Jira response"}'))
+        with patch.object(w, 'build_opener') as opener, patch.object(w, 'job_summary') as summary, \
+                redirect_stderr(io.StringIO()) as log:
+            opener.return_value.open.side_effect = error
+            with self.assertRaises(w.ApiError) as raised:
+                w.api(url, 'jira-token')
+            w.report_worker_failure(raised.exception)
+        self.assertEqual(raised.exception.github_diagnostic, '')
+        self.assertNotIn('private Jira response', log.getvalue() + summary.call_args.args[0])
+
     def test_failed_command_preserves_page_error_and_status_in_log_and_summary(self):
         with tempfile.TemporaryDirectory() as directory:
             summary = Path(directory) / 'summary.md'

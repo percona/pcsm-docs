@@ -107,8 +107,9 @@ class SourceUnavailable(Blocked):
 
 
 class ApiError(Blocked):
-    def __init__(self, status):
+    def __init__(self, status, github_diagnostic=''):
         self.status = status
+        self.github_diagnostic = github_diagnostic
         super().__init__(f'API request failed (HTTP {status}); inspect service access. No automatic write retry.')
 
 
@@ -168,15 +169,17 @@ def api(url, token, method='GET', body=None, basic=False, return_headers=False, 
                 result = json.loads(payload) if payload else {}
                 return (result, response.headers) if return_headers else result
         except (URLError, OSError, IncompleteRead) as exc:
-            if isinstance(exc, HTTPError):
-                exc.close()
             delay = api_read_retry_delay(exc) if attempt + 1 < attempts else None
+            if isinstance(exc, HTTPError):
+                try:
+                    if delay is None:
+                        raise ApiError(exc.code, github_error_diagnostic(url, method, token, exc)) from None
+                finally:
+                    exc.close()
             if delay is not None:
                 print('Temporary API read failure. Retrying once.', flush=True)
                 time.sleep(delay)
                 continue
-            if isinstance(exc, HTTPError):
-                raise ApiError(exc.code) from None
             raise
 
 
@@ -2315,6 +2318,60 @@ def diagnostic_text(output):
     return ('[Earlier output truncated]\n' + text[-4000:]) if len(text) > 4000 else text
 
 
+def github_diagnostic_text(text, token):
+    if token:
+        text = text.replace(token, '[REDACTED]')
+    text = re.sub(r'-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*', '[REDACTED]', text)
+    text = re.sub(r'\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]+', '[REDACTED]', text)
+    text = re.sub(r'(?i)\b(bearer|basic)[ \t]+[A-Za-z0-9._+/=\-]+', r'\1 [REDACTED]', text)
+    return diagnostic_text(text)
+
+
+def github_error_diagnostic(url, method, token, error):
+    """Keep GitHub's request identity and a bounded, sanitized error message."""
+    endpoint = urlsplit(url)
+    if (endpoint.scheme != 'https' or endpoint.netloc != 'api.github.com'
+            or not re.fullmatch(r'/[A-Za-z0-9_./%-]+', endpoint.path)):
+        return ''
+
+    path = github_diagnostic_text(endpoint.path, token)
+    lines = [f'GitHub API {method} {path} returned HTTP {error.code}.']
+    headers = error.headers or {}
+    request_id = headers.get('X-GitHub-Request-Id', '')
+    if re.fullmatch(r'[A-Za-z0-9:-]{1,100}', request_id):
+        lines.append(f'GitHub request ID: {request_id}')
+    permissions = ' '.join(headers.get('X-Accepted-GitHub-Permissions', '').split())
+    permission = r'[a-z_]+=(?:read|write|admin)'
+    if len(permissions) <= 300 and re.fullmatch(rf'{permission}(?:[;,]\s*{permission})*', permissions):
+        lines.append(f'GitHub endpoint permissions: {permissions}')
+
+    if error.code == 404:
+        # Missing refs and checkpoints are routine during a first lookup.
+        return '\n'.join(lines)
+    try:
+        payload = error.read(8193)
+        response = json.loads(payload) if len(payload) <= 8192 else None
+    except (OSError, IncompleteRead, ValueError, RecursionError):
+        response = None
+    message = response.get('message') if isinstance(response, dict) else None
+    if isinstance(message, str):
+        message = ' '.join(github_diagnostic_text(message, token).split())[:600]
+        if message:
+            lines.append(f'GitHub message: {message}')
+    return '\n'.join(lines)
+
+
+def report_worker_failure(error):
+    message = str(error) if isinstance(error, Blocked) else 'Invalid configuration, incomplete evidence, or unexpected worker failure.'
+    summary = 'Documentation automation blocked. ' + message
+    if isinstance(error, ApiError) and error.github_diagnostic:
+        summary += '\n\n<pre>' + escape(error.github_diagnostic) + '</pre>'
+        for line in error.github_diagnostic.splitlines():
+            print('  | ' + line.replace('::', ': :').replace('##[', '# #['), file=sys.stderr)
+    job_summary(summary)
+    print(message, file=sys.stderr)
+
+
 def command_failure(label, reason, stdout=None, stderr=None):
     details = '\n'.join(f'{stream}:\n{diagnostic_text(output)}'
                         for stream, output in (('stdout', stdout), ('stderr', stderr)) if output)
@@ -3578,8 +3635,5 @@ if __name__ == '__main__':
         else:
             raise Blocked('Unknown mode.')
     except Exception as exc:
-        # Only application-authored blocker messages are public; never print raw source/API responses.
-        message = str(exc) if isinstance(exc, Blocked) else 'Invalid configuration, incomplete evidence, or unexpected worker failure.'
-        job_summary('Documentation automation blocked. ' + message)
-        print(message, file=sys.stderr)
+        report_worker_failure(exc)
         sys.exit(1)
