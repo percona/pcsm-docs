@@ -729,9 +729,16 @@ def regeneration_request():
         raise Blocked('Regeneration requires a PCSM ticket key and a valid workflow run ID.')
     if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
         raise Blocked('Enter the tested PCSM version in major.minor.patch format.')
+    report = os.environ.get('PCSM_TEST_RESULTS_URL', '').strip()
+    if report and not re.fullmatch(
+            r'https://github\.com/user-attachments/files/[0-9]+/[A-Za-z0-9_-][A-Za-z0-9_.-]{0,150}\.(?:txt|pdf|log)', report):
+        raise Blocked('Provide a public GitHub attachment URL for a text, log or PDF test report.')
     # A new dispatch gets a new branch. Re-running the same Actions run keeps its checkpoint.
-    return {'event_type': 'manual.regenerate', 'event_id': f'regenerate-{key}-{run}',
-            'issue_key': key, 'tested_version': version}
+    event = {'event_type': 'manual.regenerate', 'event_id': f'regenerate-{key}-{run}',
+             'issue_key': key, 'tested_version': version}
+    if report:
+        event['test_results_url'] = report
+    return event
 
 
 def validate_request(event):
@@ -844,7 +851,8 @@ def verify(event, *, release_branch_mode='require'):
         release, branch, base = fix_version_branch(fields.get('fixVersions', []))
         snapshot = digest([issue['id'], status, fields.get('summary'), fields.get('description')])
         return {'issue': issue, 'release': release, 'base': branch, 'sha': base,
-                'tested_version': version, 'ticket_snapshot': snapshot}
+                'tested_version': version, 'ticket_snapshot': snapshot,
+                'test_results_url': event.get('test_results_url')}
     histories = paged_jira(f'/rest/api/3/issue/{key}/changelog', 'values')
     transitions = [(h, item) for h in histories for item in h.get('items', []) if item.get('field') == 'status']
     if not transitions:
@@ -3078,6 +3086,7 @@ def draft_version_selector(info, evidence, checkout, root):
                                    'source': jira_url, 'locator': 'Acceptance criteria'}],
         'clarifications': [],
     }
+    proposal['_checks'] = 'Strict documentation builds passed. No new broken relative links or anchors.'
     return proposal, changes
 
 
@@ -3177,6 +3186,8 @@ def draft_and_build(info, evidence, root):
     validate_changed_markdown(checkout, changes)
     build_docs(checkout, root / 'site', image)
     validate_rendered_links(root / 'baseline', root / 'site')
+    reviewed['_checks'] = ('Strict documentation builds passed. No new broken relative links or anchors. '
+                           'Changed examples passed applicable syntax checks. Vale found no new blocking errors.')
     if remaining and not info.get('tested_version'):
         try:
             continuation = draft_continuation(files | changes, evidence, remaining, reviewed)
@@ -3186,6 +3197,7 @@ def draft_and_build(info, evidence, root):
                 validate_changed_markdown(checkout, second_changes)
                 build_docs(checkout, root / 'continuation', image)
                 validate_rendered_links(root / 'site', root / 'continuation')
+                second_review['_checks'] = reviewed['_checks']
                 reviewed['_continuation'] = (second_review, second_changes)
         except Exception as exc:
             job_summary(f'The continuation did not produce a validated draft ({type(exc).__name__}). '
@@ -3383,12 +3395,16 @@ def quality_rows(items):
                      for item in items)
 
 
-def draft_body(info, proposal, draft_sha):
+def draft_report(info, proposal, draft_sha):
     claims = quality_rows(proposal['claims'])
-    marker = AUTOMATION_PR_MARKER + '\n'
+    marker = f"# Documentation evidence for `{draft_sha[:12]}`\n\n"
+    if proposal.get('_checks'):
+        marker += proposal['_checks'] + '\n\n'
     if info.get('tested_version'):
-        marker += (f"Manual regeneration using reported PCSM **{info['tested_version']}** test results from Jira. "
-                   "This workflow did not rerun the product tests.\n\n")
+        marker += f"Jira reports tests on PCSM **{info['tested_version']}**. "
+        if info.get('test_results_url'):
+            marker += f"[Submitted test results]({info['test_results_url']})\n\n"
+    marker += 'This workflow did not run product tests.\n\n'
     body = (marker + proposal['summary'] + '\n\nJira: ' + SITE + '/browse/' + info['issue']['key']
             + '\n\n### Claim-to-source map\n\n| Claim | Source | Locator |\n| --- | --- | --- |\n' + claims)
     related_pages = proposal.get('related_pages', [])
@@ -3411,10 +3427,7 @@ def draft_body(info, proposal, draft_sha):
         + '\n\nReview as usual on GitHub. No checklist or manual score is required.'
     )
     estimate = scorecard(proposal.get('_estimate'), draft_sha)
-    if len(body) + len(estimate) < 60000:
-        body += '\n\n' + estimate
-    else:
-        body += '\n\nAI estimate omitted because its evidence exceeds the PR description limit.'
+    body += '\n\n' + estimate
     if not proposal.get('_estimate') and proposal.get('requirements'):
         body += ('\n\n| Requirement | Source | Locator |\n| --- | --- | --- |\n'
                  + quality_rows(proposal['requirements']))
@@ -3422,9 +3435,56 @@ def draft_body(info, proposal, draft_sha):
     if clarifications:
         body += (f'\n\n{SME_QUESTIONS_HEADING}\n\n'
                  + '\n'.join('- ' + question.strip() for question in clarifications))
-    if len(body) > 65000 and estimate in body:
-        body = body.replace(estimate, 'AI estimate omitted to preserve reviewer questions.', 1)
     return body
+
+
+def compact_text(text, limit):
+    text = ' '.join(text.split())
+    if len(text) > limit:
+        text = text[:limit].rsplit(' ', 1)[0] + '…'
+    return text.replace('|', r'\|')
+
+
+def draft_body(info, proposal, draft_sha):
+    """Keep the review surface small. Preserve the full evidence outside the checkout."""
+    key = info['issue']['key']
+    jira_url = SITE + '/browse/' + key
+    run = workflow_run_url()
+    title = proposal['summary'].strip().split('\n', 1)[0]
+    lines = [AUTOMATION_PR_MARKER, f'[{key}]({jira_url}) · {compact_text(title, 180)}']
+    proof = info.get('test_results_url')
+    if info.get('tested_version'):
+        source = f'[Submitted test results]({proof})' if proof else f'[Jira test results]({jira_url})'
+        lines.extend(['', f"{source} for PCSM **{info['tested_version']}**. No product tests rerun."])
+    lines.extend(['', '| Claim | Source |', '| --- | --- |'])
+    for item in proposal['claims'][:3]:
+        source = item['source']
+        locator = compact_text(item['locator'], 55)
+        label = key if source == jira_url else 'Source'
+        link = f'[{label}](<{source}>)' if len(source) <= 280 else 'See full report'
+        lines.append(f"| {compact_text(item['claim'], 140)} | {link} · {locator} |")
+
+    report = draft_report(info, proposal, draft_sha)
+    if run:
+        lines.extend(['', f'[Checks and full evidence]({run})'])
+        # A stack shares one step summary. Larger reports remain downloadable.
+        if len(report.encode('utf-8')) <= 350_000:
+            job_summary(report)
+        else:
+            job_summary(f'Full evidence for `{draft_sha[:12]}` is in the documentation-evidence artifact.')
+    directory = os.environ.get('PCSM_REPORT_DIR')
+    if directory:
+        folder = Path(directory)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f'draft-{draft_sha[:12]}.md').write_text(report + '\n', encoding='utf-8')
+
+    questions = proposal.get('clarifications', [])
+    if questions:
+        lines.extend(['', SME_QUESTIONS_HEADING, ''])
+        lines.extend('- ' + compact_text(q, 180) for q in questions[:2])
+        if len(questions) > 2:
+            lines.append(f'- {len(questions) - 2} more in the full report.')
+    return '\n'.join(lines)
 
 
 def stack_pr(head, base):

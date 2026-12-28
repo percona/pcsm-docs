@@ -55,6 +55,7 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
       - name: Wait for PR checks, review documentation, and update the comment
         env:
+          PCSM_REPORT_DIR: ${{ runner.temp }}/pcsm-reports
           PR_NUMBER: ${{ inputs.pr_number }}
           GH_TOKEN: ${{ github.token }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -66,3 +67,10 @@ jobs:
           JIRA_API_TOKEN: ${{ secrets.PCSM_JIRA_API_TOKEN }}
           PCSM_SOURCE_TOKEN: ${{ secrets.PCSM_SOURCE_TOKEN }}
         run: python3 .github/scripts/claude_editorial_review.py
+      - name: Save the Claude editorial review
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: claude-editorial-review-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pcsm-reports/claude-review-*.md
+          if-no-files-found: ignore

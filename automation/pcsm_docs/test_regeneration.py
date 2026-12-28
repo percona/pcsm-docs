@@ -1,6 +1,8 @@
 """Manual dispatch, read-only Jira and fresh-draft publication contracts."""
 from contextlib import ExitStack
 import os
+from pathlib import Path
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -65,6 +67,41 @@ class ManualRegeneration(unittest.TestCase):
             with self.assertRaises(w.Blocked):
                 w.verify(self.event, release_branch_mode='create')
             github.assert_called_once_with('branches/1.3.0')
+
+    def test_compact_pr_preserves_the_full_draft_report(self):
+        url = 'https://github.com/user-attachments/files/101/pcsm-test.txt'
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+                'PCSM_TEST_RESULTS_URL': url, 'PCSM_REPORT_DIR': directory,
+                'GITHUB_STEP_SUMMARY': directory + '/summary'}), \
+                patch.object(w, 'jira', side_effect=self.jira), \
+                patch.object(w, 'gh', return_value={'commit': {'sha': 'base'}}):
+            info = w.verify(w.regeneration_request())
+            proposal = {'summary': 'Correct the login example.\n\nLong change log.',
+                        'claims': [{'claim': f'Claim {i} | detail', 'locator': 'Description',
+                                    'source': w.SITE + '/browse/PCSM-522'} for i in range(15)],
+                        'clarifications': [f'Question {i}?' for i in range(5)]}
+            for sha in ('a' * 40, 'b' * 40):
+                body = w.draft_body(info, proposal, sha)
+                self.assertIn(url, body)
+                self.assertIn('No product tests rerun', body)
+                self.assertIn('/actions/runs/100', body)
+                self.assertIn(r'Claim 2 \| detail', body)
+                self.assertIn('Question 1?', body)
+                self.assertLess(len(body), 1200)
+                report = (Path(directory) / f'draft-{sha[:12]}.md').read_text()
+                self.assertIn(report.strip(), (Path(directory) / 'summary').read_text())
+                for detail in ('Claim 14', 'Long change log.', 'Question 4?', 'quality scorecard',
+                               '/commit/' + sha, '95%', '80%'):
+                    self.assertNotIn(detail, body)
+                    self.assertIn(detail, report)
+
+    def test_reject_external_or_malformed_report_urls(self):
+        prefix = 'https://github.com/user-attachments/files/123/'
+        for url in ('https://example.org/test.txt', prefix + '../test.log', prefix + 'a.exe',
+                    prefix + 'x.txt?token=123', prefix + 'a.txt) [other](test.pdf'):
+            with self.subTest(url=url), patch.dict(os.environ, {'PCSM_TEST_RESULTS_URL': url}):
+                with self.assertRaisesRegex(w.Blocked, 'attachment'):
+                    w.regeneration_request()
 
     def test_evidence_changed_before_publication(self):
         with patch.object(w, 'jira', side_effect=self.jira), \
