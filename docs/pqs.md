@@ -54,7 +54,7 @@ For each query setting object you exported from the source, run a command on the
 
 Connect to the target cluster with `mongosh`. If a setting references an index, confirm that the index exists in the target namespace.
 
-Use `representativeQuery` to identify the query when the export entry includes that field. If the entry lacks `representativeQuery`, check whether the target lists the exported hash. Use the hash example for a matching target entry.
+Use `representativeQuery` if the exported entry includes it. Otherwise, use the exported `queryShapeHash`. The target does not need an existing setting for that hash.
 
 **Example using `representativeQuery`:**
 
@@ -78,13 +78,7 @@ db.adminCommand({
 
 **Example using `queryShapeHash`:**
 
-List the query settings on the target to check for the exported hash:
-
-```javascript
-db.aggregate([{ $querySettings: {} }]).toArray()
-```
-
-For a matching entry, pass the full exported hash as a string. Don't wrap the hash in an object. Substitute the hash, namespace, and settings from your export. Reuse the exported settings instead of a comment-only settings object:
+Replace the example values with the full hash and settings from your export. Pass the hash as a string. Include the exported settings, such as index hints. A comment alone cannot create a query setting.
 
 ```javascript
 const entry = {
@@ -102,4 +96,12 @@ db.adminCommand({
 })
 ```
 
-Check for `ok: 1` in the command response. List the target query settings again before cutover. In this example, verify the hash and the `category_index` hint.
+**Verify the imported settings**
+
+After either command, check for `ok: 1` in the response. List the settings on the target before cutover:
+
+```javascript
+db.aggregate([{ $querySettings: {} }]).toArray()
+```
+
+Compare the hash and settings with your export. In this example, the matching entry should list `category_index` under `allowedIndexes`.

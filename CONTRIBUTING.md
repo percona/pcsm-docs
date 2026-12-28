@@ -97,15 +97,17 @@ This option is for users who prefer to work from their computer and/or have full
 The steps are the following:
 
 1. Fork this repository
-2. Clone the repository on your machine:
+2. Replace `your-github-username` with your GitHub username and clone your fork:
 
 ```sh
-git clone git@github.com:<your_name>/pcsm-docs.git
+GITHUB_USER="your-github-username"
+git clone "git@github.com:$GITHUB_USER/pcsm-docs.git"
 ```
 
 3. Change the directory to ``pcsm-docs`` and add the remote upstream repository:
 
 ```sh
+cd pcsm-docs
 git remote add upstream git@github.com:percona/pcsm-docs.git
 ```
 
@@ -116,10 +118,11 @@ git fetch upstream
 git merge upstream/main
 ```
 
-5. Create a separate branch for your changes
+5. Choose a branch name and create a separate branch for your changes:
 
 ```sh
-git checkout -b <my_branch>
+BRANCH="update-installation-guide"
+git checkout -b "$BRANCH"
 ```
 
 6. Make changes.
@@ -134,7 +137,7 @@ To verify how your changes look, generate the static site with the documentation
 
 #### Install MkDocs and build locally
 
-1. Install [Python](https://www.python.org/downloads/).
+1. Install [Python](https://www.python.org/downloads/) 3.11 or later.
 
 2. Install MkDocs and required extensions:
 
