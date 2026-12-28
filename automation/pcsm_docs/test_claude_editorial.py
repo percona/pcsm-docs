@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import tempfile
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import patch
@@ -16,6 +17,27 @@ SPEC.loader.exec_module(review)
 
 
 class EditorialWordingTests(TestCase):
+    def test_short_update_with_separate_editorial_report(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+                'PCSM_REPORT_DIR': directory, 'GITHUB_STEP_SUMMARY': directory + '/summary',
+                'GITHUB_REPOSITORY': worker.REPO, 'GITHUB_RUN_ID': '321'}):
+            for applied in (None, 'b' * 40):
+                text = review.review_comment('47', 'a' * 40, 'Suggested replacement text.', applied)
+                self.assertTrue(text.startswith(review.COMMENT_MARKER))
+                self.assertIn('/actions/runs/321', text)
+                self.assertNotIn('Suggested replacement', text)
+                self.assertIn('b' * 12 if applied else 'No automatic edits verified', text)
+                report = (Path(directory) / 'claude-review-47-aaaaaaaaaaaa.md').read_text()
+                self.assertIn('Suggested replacement text.', report)
+                self.assertIn(report, (Path(directory) / 'summary').read_text())
+
+    def test_no_artifact_link_outside_actions(self):
+        with patch.dict(os.environ, {}, clear=True):
+            text = review.review_comment('47', 'a' * 40, 'Suggested wording')
+            self.assertNotIn('/actions/runs/', text)
+            self.assertIn('<details>', text)
+            self.assertIn('Suggested wording', text)
+
     def test_candidate_leaves_code_markup_and_unchanged_prose_alone(self):
         fence = chr(96) * 3
         text = (

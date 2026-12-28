@@ -14,7 +14,11 @@ tested version, for example `PCSM v1.2.0`, and include the results to use.
 2. Choose `main` and leave `event_json` at `{}`.
 3. Set `mode` to `regenerate`, enter the Jira key in `issue_key`, and enter the tested PCSM version
    in `tested_version` (for example, `1.2.0`).
-4. Select **Run workflow**. Open the run summary for the new draft link or any validation errors.
+4. Optionally, paste a public GitHub attachment link in `test_results_url` for the tested version.
+   Use a sanitized `.txt`, `.log` or `.pdf` file under `https://github.com/user-attachments/files/`.
+   The worker checks the URL format and links the file without fetching it. With no link,
+   the description points to the results in Jira. Regeneration does not run PCSM tests.
+5. Select **Run workflow**. Open the run summary for the new draft link or any validation errors.
 
 The tested version identifies the recorded results. The Fix version determines the PR base.
 The worker reads Jira and the release files, runs documentation checks and opens a new draft
@@ -43,7 +47,7 @@ The model receives the ticket summary, full description, relevant Jira comments 
 
 The worker checks Markdown paths, unique page names, PCSM manual links and PCSM docs GitHub file links in the Jira summary, description and comments. It reads the files from the selected release checkout. A link to an earlier revision identifies the file without changing the release under review. Named files take priority over optional background pages and can exceed the usual 80,000-character selection budget. If the required files exceed the draft input allowance, the run reports the paths and stops before publication.
 
-Both drafting passes must account for each named file with an edit or a reason for leaving it unchanged. The worker verifies the supporting quote against the unchanged file. The worker allows up to ten replacements per named page and ten total on other pages. The PR description reports unchanged files and missing or ambiguous paths. When the ticket includes test results, the draft must preserve the tested values and identify the version used for those tests.
+Both drafting passes must account for each named file with an edit or a reason for leaving it unchanged. The worker verifies the supporting quote against the unchanged file. The worker allows up to ten replacements per named page and ten total on other pages. The detailed report lists unchanged files and missing or ambiguous paths. When the ticket includes test results, the draft must preserve the tested values and identify the version used for those tests.
 
 The worker edits existing Markdown pages under `docs/`. To request changes to the contributor guide, name `CONTRIBUTING.md` explicitly or link to the root file in this repository using a release tag, commit, or branch name without slashes. The worker reads the target release's copy and applies the same example and Vale checks as for other Markdown files. Otherwise, the guide remains read-only. The worker cannot create the guide, follow a symlink to it, or edit other root files in a documentation draft.
 
@@ -60,7 +64,12 @@ The worker runs Vale 3.24.0 with the committed target-branch configuration and s
 It blocks new errors and reports new warnings and suggestions in the run summary for human review.
 Baseline alerts match only unchanged lines and column spans, accounting for shifted line numbers.
 The worker builds baseline and updated documentation in containers without service credentials or network access.
-A successful run creates a draft PR with a claim-to-source map and a verified Jira backlink.
+The draft description links to Jira and shows a one-sentence summary, up to three claims with
+their sources and up to two open questions. **Checks and full evidence** opens the workflow run.
+The `documentation-evidence` artifact contains the complete source map,
+file review, questions and scorecard. Each draft in a stack has its own Markdown file.
+The run summary also shows each report up to 350,000 bytes.
+These reports stay outside the repository.
 After processing succeeds, GitHub Actions queues [Claude editorial review](../../.github/workflows/claude-editorial-review.yml)
 for each published draft, including both parts of a stack. Reused PRs and completed-event replays
 do not queue another review. Claude waits for reported checks on the draft commit to pass before
@@ -68,6 +77,11 @@ sending the Markdown diff for editorial feedback. If no checks are reported, it 
 a short registration window. A failed check, pending checks that time out, or unavailable Claude
 leaves the draft and Jira backlink available. Begin human review after the editorial comment
 appears or after the editorial run reports why it could not complete.
+
+Claude updates one short comment with the reviewed commit, the status of any wording edits
+and a link to the editorial workflow run. Read the full review in the run summary or download
+the `claude-editorial-review` artifact for suggested wording and technical questions.
+GitHub applies the repository's retention policy to workflow artifacts.
 
 The editorial workflow uses the existing `ANTHROPIC_API_KEY` secret. To review an existing draft
 or retry the editorial step, dispatch **Claude editorial review** from `main` with the draft PR number.
@@ -85,9 +99,8 @@ added documentation text. Pass 1 and unchanged text do not receive those strict 
 The prompt's draft completeness and preservation checks require the model to act on each page that the
 ticket's documentation notes name, correct statements of earlier behavior, keep accurate existing
 text, and cover privileges, delayed failures, status fields, warnings, and recovery when sources
-support them. The PR summary lists ticket-named pages left unchanged and statements removed.
-The PR description and outcome comment list focused questions under “Needs SME input before
-publication.” Evidence gaps do not bypass exact-edit, source, Vale, or strict-build validation.
+support them. The report lists named pages left unchanged and statements removed.
+The PR flags questions under “Needs dev confirmation.” Evidence gaps do not bypass exact-edit, source, Vale, or strict-build validation.
 Bot summaries such as Qodo are not treated as technical evidence; humans resolve open questions.
 The worker never merges PRs or changes Jira status.
 
@@ -329,9 +342,9 @@ partial and one unknown give 3.5 to 4.5 points out of 5, or 70% to 90%.
 Targets are 95% technical accuracy, 95% requirement coverage and 80% editorial quality. Treat any critical risk as
 requiring engineering review regardless of the estimate.
 
-Unavailable or oversized assessments (over 60 combined claims and requirements, model input limit
-or PR body limit) do not prevent publication. The original estimate stays with
-the draft. Review comments never overwrite it.
+Unavailable or oversized assessments (over 60 combined claims and requirements or the model
+input limit) do not prevent publication. The original estimate stays in the workflow report.
+Review comments never overwrite it.
 
 ### How to read reviewer feedback
 

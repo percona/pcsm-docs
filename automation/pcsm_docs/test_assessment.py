@@ -31,7 +31,7 @@ class Assessment(unittest.TestCase):
 
     def test_proof_and_no_checklist(self):
         self.proposal['_estimate'] = self.rows()
-        text = worker.draft_body({'issue': {'key': 'PCSM-1'}, 'release': '1.2.0', 'sha': 'base'},
+        text = worker.draft_report({'issue': {'key': 'PCSM-1'}, 'release': '1.2.0', 'sha': 'base'},
                                  self.proposal, SHA)
         for part in (f'/blob/{SHA}/{PATH}#L2', PROOF, URL, '1/1', '5/5'):
             self.assertIn(part, text)

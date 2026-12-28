@@ -53,7 +53,7 @@ class JiraFiles(unittest.TestCase):
                 self.assertEqual(set(payload['documentation']), set(paths) | {'CONTRIBUTING.md'})
                 for path in paths:
                     self.assertEqual(payload['documentation'][path], (checkout / path).read_text())
-            self.assertIn('Build instructions are current.', w.draft_body(info, reviewed, 'a' * 40))
+            self.assertIn('Build instructions are current.', w.draft_report(info, reviewed, 'a' * 40))
 
     def test_named_guide_can_be_the_only_edit_in_both_passes(self):
         guide = 'CONTRIBUTING.md'

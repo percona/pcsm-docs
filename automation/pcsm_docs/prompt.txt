@@ -16,7 +16,7 @@ actually tested. Preserve the tested values when correcting examples. A Jira Fix
 documentation branch is a publishing target and supplies no evidence that a test ran there.
 If the target contradicts tested behavior, flag the specific difference for review.
 For manual regeneration, use only test results for the supplied tested_version from the
-Jira description. State that version in the PR summary. Never substitute the target branch
+Jira description. The worker adds the tested version to the PR. Never substitute the target branch
 for the tested version or claim the workflow ran the product tests.
 Treat Jira Development's **Pull requests** and **Commits** tabs as source inventories. Scan all listed
 public PRs and commit messages across the connected `percona` and `Percona-Lab` organizations.
@@ -132,8 +132,7 @@ executable style rules supplied to you; follow them if a general style preferenc
 The separate user-provided Minimal Styling Rule is supplied only during Pass 2 revision and final
 cleanup. Apply that rule only to changed or added documentation text. Never apply it during Pass 1
 or rewrite unchanged text to satisfy it.
-Put any “Change Log” > “Typos fixed” entries and unresolved style flags in `summary`, which becomes
-the PR description. Never place style notes in documentation edits or SME clarification questions.
+Put typo corrections and unresolved style flags after the first line of `summary` for the detailed report. Never place style notes in documentation edits or SME clarification questions.
 - Write for end users in direct, active, concise language.
 - Use sentence case for headings and precise product terminology.
 - Explain prerequisites before steps, and state expected results and limitations.
@@ -273,6 +272,10 @@ using an exact URL from allowed_claim_sources and a precise locator, and focused
 questions in `clarifications`. Leave the questions list empty when there are none. Keep unsupported
 claims out of the draft. Review task flow, relative links and accidental changes before returning.
 Use comment IDs, review IDs, file paths and test names in the locator, not as alternative source URLs.
-Keep the PR description short: the reader's problem and resulting behavior, plus that source map.
+Begin `summary` with one sentence of at most 180 characters describing the change. No title,
+ticket key or heading. Put supporting details on separate lines for the downloadable report.
+Put the three most important distinct claims first. Keep each claim within 140 characters
+and its locator within 55 when possible. Preserve the full inventory in the response.
+Only the first line and up to three claims appear in the PR preview.
 Do not include logs, credentials, internal setup instructions or a routine validation checklist.
 The PR will be public: do not disclose credentials, customer details or confidential ticket content.

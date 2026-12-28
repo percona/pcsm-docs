@@ -427,9 +427,13 @@ class Guards(unittest.TestCase):
         body = w.draft_body(
             {'issue': {'key': 'PCSM-1'}, 'release': '1.2.0', 'sha': 'base-sha'},
             proposal, 'draft-sha')
-        self.assertIn('### Claim-to-source map', body)
-        self.assertIn('- `docs/api.md`', body)
-        self.assertIn('### First-draft quality scorecard', body)
+        self.assertIn('| Claim | Source |', body)
+        self.assertNotIn('Verify the timeout cross-reference.', body)
+        self.assertNotIn('quality scorecard', body)
+        report = w.draft_report({'issue': {'key': 'PCSM-1'}, 'release': '1.2.0', 'sha': 'base-sha'},
+                                proposal, 'draft-sha')
+        self.assertIn('- `docs/api.md`', report)
+        self.assertIn('### First-draft quality scorecard', report)
         self.assertEqual(body.count('### Needs dev confirmation'), 1)
 
     def test_reject_unsafe_edit_paths_and_sources(self):
@@ -709,11 +713,9 @@ class Publication(unittest.TestCase):
         self.assertEqual(payload['head'], self.saved['head']['ref'])
         self.assertEqual(payload['base'], '1.2.0')
         self.assertIn('[Doc] PCSM-461', payload['title'])
-        self.assertIn('Claim-to-source map', payload['body'])
-        self.assertIn('First-draft quality scorecard', payload['body'])
-        self.assertIn('/commit/new-commit', payload['body'])
-        self.assertIn('95%', payload['body'])
-        self.assertIn('80%', payload['body'])
+        self.assertTrue(payload['body'].startswith(w.AUTOMATION_PR_MARKER))
+        self.assertIn('| Claim | Source |', payload['body'])
+        self.assertNotIn('First-draft quality scorecard', payload['body'])
         self.assertIn('Confirm behavior for legacy checkpoints.', payload['body'])
         self.assertEqual(self.state.data['pr_url'], self.created['html_url'])
         self.assertEqual(self.state.data['stages']['publication'], 'verified')

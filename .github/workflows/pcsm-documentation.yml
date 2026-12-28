@@ -30,6 +30,10 @@ on:
         description: PCSM version tested in Jira for regenerate (for example, 1.2.0)
         type: string
         required: false
+      test_results_url:
+        description: Optional public GitHub attachment URL for the tested version (regenerate only)
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -69,6 +73,7 @@ jobs:
         env:
           PCSM_MODE: ${{ inputs.mode }}
           PCSM_ISSUE_KEY: ${{ inputs.issue_key }}
+          PCSM_TEST_RESULTS_URL: ${{ inputs.test_results_url }}
           PCSM_TESTED_VERSION: ${{ inputs.tested_version }}
           PCSM_EVENT_JSON: ${{ inputs.event_json }}
           JIRA_EMAIL: ${{ secrets.PCSM_JIRA_EMAIL }}
@@ -123,7 +128,9 @@ jobs:
         env:
           PCSM_EVENT_JSON: ${{ inputs.event_json }}
           PCSM_ISSUE_KEY: ${{ inputs.issue_key }}
+          PCSM_TEST_RESULTS_URL: ${{ inputs.test_results_url }}
           PCSM_TESTED_VERSION: ${{ inputs.tested_version }}
+          PCSM_REPORT_DIR: ${{ runner.temp }}/pcsm-reports
           PCSM_DOCS_ENABLED: ${{ vars.PCSM_DOCS_ENABLED }}
           PCSM_MODE: ${{ inputs.mode }}
           PCSM_BOARD_FILTER_ID: ${{ vars.PCSM_BOARD_FILTER_ID }}
@@ -135,6 +142,13 @@ jobs:
           PCSM_SOURCE_TOKEN: ${{ secrets.PCSM_SOURCE_TOKEN }}
           OPENAI_API_KEY: ${{ secrets.PCSM_OPENAI_API_KEY }}
         run: python automation/pcsm_docs/worker.py "$PCSM_MODE"
+      - name: Save documentation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: documentation-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/pcsm-reports/draft-*.md
+          if-no-files-found: ignore
 
   queue-editorial-review:
     needs: process
