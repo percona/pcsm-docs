@@ -161,6 +161,50 @@ class DraftPreviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '1.2.0/index.html'):
             render_staging.compare_snapshot(HOST + '/', SHA, slots, complete=True)
 
+    @patch.object(draft, 'output')
+    @patch.object(draft, 'gh', return_value={'id': 45})
+    def test_preview_check_on_draft_head(self, api, output):
+        draft.preview_check()
+        endpoint, method, data = api.call_args.args
+        self.assertEqual((endpoint, method), ('check-runs', 'POST'))
+        self.assertEqual(data['head_sha'], SHA)
+        self.assertEqual(data['status'], 'in_progress')
+        self.assertNotIn('conclusion', data)
+        for slot in ('1.2.0/', '1.3.0/'):
+            self.assertIn(f'{HOST}/pr-12/{SHA}/{draft.PREFIX}/{slot}', data['output']['summary'])
+        output.assert_called_once_with(check_id=45)
+
+    @patch.object(draft, 'gh')
+    def test_check_retains_links_on_later_failure(self, api):
+        for result in ('success', 'failure', 'cancelled'):
+            with patch.dict(os.environ, PREVIEW_CHECK_ID='45', VERIFICATION=result):
+                draft.preview_check(final=True)
+            endpoint, method, data = api.call_args.args
+            self.assertEqual((endpoint, method), ('check-runs/45', 'PATCH'))
+            self.assertEqual(data['status'], 'completed')
+            self.assertEqual(data['conclusion'], 'success' if result == 'success' else 'failure')
+            summary = data['output']['summary']
+            self.assertIn(HOST, summary)
+            self.assertEqual('103 pages' in summary, result == 'success')
+
+    @patch.object(draft, 'output')
+    @patch.object(draft, 'gh', return_value={'id': 46})
+    def test_no_links_if_deployment_failed(self, api, output):
+        with patch.dict(os.environ, PREVIEW_CHECK_ID='', VERIFICATION='skipped'):
+            draft.preview_check(final=True)
+        data = api.call_args.args[2]
+        self.assertEqual(data['conclusion'], 'failure')
+        self.assertNotIn(HOST, data['output']['summary'])
+
+    @patch.object(draft, 'wait_for_deployment', return_value=(HOST + '/', 'tree'))
+    @patch.object(draft.subprocess, 'check_output', return_value=b'expected')
+    @patch.object(draft, 'read_staged_file', side_effect=[b'expected', b'stale'])
+    @patch.object(draft, 'preview_check')
+    def test_links_require_both_live_homepages(self, check, get, read, wait):
+        with self.assertRaisesRegex(ValueError, '1.3.0'):
+            draft.links()
+        check.assert_not_called()
+
     def test_workflow_isolation(self):
         workflows = Path(__file__).parents[2] / '.github/workflows'
         flow = (workflows / 'draft-preview.yml').read_text()

@@ -1,7 +1,9 @@
+import io
 import os
 from pathlib import Path
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import render_staging as staging
 
@@ -22,6 +24,48 @@ def draft(sha=B, body=BODY):
             REVISION=A, PAGES='103', FALLBACK='1', DRAFTS='', RELEASE_SHA=B,
             PREVIOUS_SHA=A)
 class StagingTests(unittest.TestCase):
+    @patch.object(staging.time, 'monotonic')
+    def test_retry_window_starts_only_after_a_failure(self, now):
+        now.return_value = 0
+        deadline = staging.retry_window()
+        now.assert_not_called()
+        now.return_value = 150
+        self.assertEqual(deadline(), 270)
+        now.return_value = 195
+        self.assertEqual(deadline(), 270)
+
+    @patch.object(staging.time, 'sleep')
+    @patch.object(staging, 'build_opener')
+    def test_file_ready_after_marker(self, opener, sleep):
+        fetch = opener.return_value.open
+        path = '1.3.0/css/design.css'
+        fetch.side_effect = [HTTPError(URL + path, 404, 'Missing', {}, None),
+                             io.BytesIO(b'expected')]
+        data = staging.read_staged_file(URL, path, 9, staging.retry_window())
+        self.assertEqual(data, b'expected')
+        self.assertEqual(fetch.call_count, 2)
+        sleep.assert_called_once_with(3)
+
+    @patch.object(staging.time, 'sleep')
+    @patch.object(staging, 'build_opener')
+    def test_persistent_missing_file_has_bounded_retries_and_path(self, opener, sleep):
+        fetch = opener.return_value.open
+        path = 'latest/about-docs.html'
+        fetch.side_effect = HTTPError(URL + path, 404, 'Missing', {}, None)
+        with self.assertRaisesRegex(RuntimeError, 'HTTP 404 for latest/about-docs.html'):
+            staging.read_staged_file(URL, path, 10, staging.retry_window())
+        self.assertEqual(fetch.call_count, 5)
+        self.assertEqual(sleep.call_count, 4)
+
+    @patch.object(staging.time, 'sleep')
+    @patch.object(staging, 'build_opener')
+    def test_non_retryable_or_expired_request_fails_immediately(self, opener, sleep):
+        for status, remaining in ((403, 120), (302, 120), (503, 0)):
+            opener.return_value.open.side_effect = HTTPError(URL, status, 'Failed', {}, None)
+            with self.assertRaisesRegex(RuntimeError, f'HTTP {status} for index.html'):
+                staging.read_staged_file(URL, 'index.html', 10, lambda: staging.time.monotonic() + remaining)
+        sleep.assert_not_called()
+
     def test_combined_preview_links_and_measured_results(self):
         slots = staging.sources(MESSAGE)
         self.assertEqual(slots, {'1.2.0': [A], '1.3.0': [B, C]})

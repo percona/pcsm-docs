@@ -1,11 +1,14 @@
 """Verify the PCSM Render snapshot and report only on its exact source revisions."""
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import time
+from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, build_opener
 
 from check_version_preview import PREFIX, check
@@ -46,6 +49,32 @@ def page_content(data):
     return main[0]
 
 
+def retry_window():
+    # Count the shared retry window from the first error, not from the first file.
+    @cache
+    def deadline():
+        return time.monotonic() + 120
+    return deadline
+
+
+def read_staged_file(base, path, limit, deadline):
+    """A deployed revision marker can be available before every static file."""
+    opener = build_opener(NoRedirect)
+    delays = iter((3, 8, 20, 30))
+    while True:
+        try:
+            with opener.open(base + path, timeout=30) as response:
+                return response.read(limit)
+        except HTTPError as error:
+            error.close()
+            delay = next(delays, None)
+            if (error.code not in {404, 502, 503, 504} or delay is None
+                    or time.monotonic() + delay > deadline()):
+                raise RuntimeError(f'Render returned HTTP {error.code} for {path}.') from error
+            print(f'Render returned HTTP {error.code} for {path}. Retrying in {delay}s.', flush=True)
+            time.sleep(delay)
+
+
 def compare_snapshot(base, revision, slots, *, complete=False):
     # The isolated tree already contains the exact HTML served by Render, including
     # the materialized latest alias, legacy redirects, assets and metadata.
@@ -59,12 +88,15 @@ def compare_snapshot(base, revision, slots, *, complete=False):
     if not set(assets).issubset(paths):
         raise ValueError('Incomplete staging snapshot.')
 
+    # Share a retry window across workers so widespread 404s cannot stall the job.
+    deadline = retry_window()
+
     def compare(path):
         if not re.fullmatch(r'[\w./-]+', path) or '..' in path:
             raise ValueError('Unexpected staging path.')
         expected = subprocess.check_output(['git', 'show', f'{revision}:{path}'])
-        with build_opener(NoRedirect).open(base + path, timeout=30) as response:
-            actual = response.read(len(expected) + 1 if complete else 8 * 1024 * 1024)
+        limit = len(expected) + 1 if complete else 8 * 1024 * 1024
+        actual = read_staged_file(base, path, limit, deadline)
         if not complete and path.endswith('.html'):
             expected, actual = page_content(expected), page_content(actual)
         if expected != actual:

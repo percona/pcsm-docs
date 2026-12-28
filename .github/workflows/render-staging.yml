@@ -84,6 +84,7 @@ jobs:
     uses: ./.github/workflows/draft-preview.yml
     permissions:
       contents: write
+      checks: write
       pull-requests: write
     with:
       pr_number: ${{ inputs.pr_number }}
