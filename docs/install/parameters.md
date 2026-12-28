@@ -18,15 +18,12 @@ When [starting the `pcsm` process](start-pcsm.md), you can use the following opt
 - `--use-collection-bulk-write`: Forces collection-level bulk write instead of the newer client-level bulk write (MongoDB 8.0+).
 - `--listen-host`: Host the HTTP server binds to. See [Configure the HTTP listen address](../install/start-pcsm.md#configure-the-http-listen-address).
 
-??? example "Examples"
+??? example "Start the server with JSON debug logs"
 
-    ```{.bash data-prompt="$"}
-    $ pcsm \
-        --source <source-mongodb-uri> \
-        --target <target-mongodb-uri> \
-        --port 2242 \
-        --log-level debug \
-        --log-json
+    Set `PCSM_SOURCE_URI` and `PCSM_TARGET_URI` in your shell to your [source and target connection strings](authentication.md#set-mongodb-connection-string-uri). For JSON debug logs, use this server command instead of a server command in [Logging](../logging.md):
+
+    ```bash
+    pcsm --source "$PCSM_SOURCE_URI" --target "$PCSM_TARGET_URI" --port 2242 --log-level debug --log-json
     ```
 
 ## Environment variables

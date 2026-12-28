@@ -33,13 +33,15 @@ The `--log-level` flag controls the minimum level of messages that will be recor
 - `error`: Errors that prevent a specific operation from completing but do not stop the application.
 - `fatal`: Severe errors that cause the application to terminate.
 
-**Example:** 
+**Example:**
 
-To see detailed debugging messages, start `pcsm` with:
+Set `PCSM_SOURCE_URI` and `PCSM_TARGET_URI` in your shell to your [source and target connection strings](install/authentication.md#set-mongodb-connection-string-uri). To see debug logs in the terminal, start the server:
 
 ```bash
-pcsm --source <source-uri> --target <target-uri> --log-level=debug
+pcsm --source "$PCSM_SOURCE_URI" --target "$PCSM_TARGET_URI" --log-level=debug
 ```
+
+To capture server logs in a file instead, use the alternative command in [Text format](#text-format-default).
 
 ### Log format
 
@@ -73,20 +75,17 @@ By default, logs are printed to the console in a color-coded, human-readable for
 
 You can disable the colorization with the `--log-no-color` flag. This is useful when redirecting log output to a file.
 
-If you are running the PCSM server process and want to capture logs while disabling color codes, use:
+Define `PCSM_SOURCE_URI` and `PCSM_TARGET_URI` in the server shell before you start the server. To capture server logs without color codes, use this command instead of the debug example:
 
 ```bash
-pcsm --source <source-uri> --target <target-uri> --log-no-color > pcsm.log
+pcsm --source "$PCSM_SOURCE_URI" --target "$PCSM_TARGET_URI" --log-no-color > pcsm.log 2>&1
 ```
 
-For client subcommands (like start, resume, or finalize), you must redirect `stderr` to ensure the logs are actually saved:
+After the server starts, run `pcsm start` in a separate terminal. The client writes its success response to `stdout`. The client writes any diagnostics to `stderr`. The server writes the replication logs. Use separate client files to avoid a write to the server log:
 
 ```bash
-# To capture only the logs (stderr)
-pcsm start 2> pcsm.log
-
-# To capture everything (both stdout and stderr)
-pcsm start &> pcsm.log
+pcsm start > start-response.json 2> start-errors.log
+pcsm status
 ```
 
 #### JSON format

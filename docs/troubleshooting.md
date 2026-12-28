@@ -23,37 +23,39 @@ After subsequently starting the service, you may see such messages:
 To recover PCSM, do the following:
 {.power-number}
 
-1. Stop the `pcsm` service:
+1. Stop every {{pcsm.short}} instance that uses the target. This includes standbys. If you use systemd, run this command on each instance host:
 
     ```{.bash data-prompt="$"}
     $ sudo systemctl stop pcsm
     ```
 
-2. Reset the PCSM state with the following command and pass the connection string URL to the target deployment:
- 
+2. Set `PCSM_TARGET_URI` in your shell to the [target connection string](install/authentication.md#set-mongodb-connection-string-uri). Verify that the URI points to the intended target before you run reset:
+
     ```{.bash data-prompt="$"}
-    $ pcsm reset --target <target-mongodb-uri>
+    $ pcsm reset --target "$PCSM_TARGET_URI"
     ```
 
-    The command does the following:
+    A successful reset reports `OK: reset all`. Reset connects to the target. The command deletes {{pcsm.short}} metadata collections. Application data stays on the target. That data includes documents from the interrupted clone.
 
-    * Connects to the target MongoDB deployment
-    * Deletes the metadata collections 
-    * Restores the `pcsm` service from the `failed` state
+    In version 1.2.0, `failDbs` is the default. The run fails in this mode if a target database the run needs already exists.
 
-    The reset doesn't remove the application data that the interrupted clone copied to the target. Starting with version 1.2.0, the next run fails by default if those target databases still exist. Clean up the target before you start, or start with `dropDbs` or `dropColls` once you know what they delete. See [Choose a collision resolution](install/usage.md#choose-a-collision-resolution).
+    !!! warning "Preserve target data before another run"
+        `dropDbs` drops whole occupied target databases. `dropColls` drops existing selected target collections. Review [Choose a collision resolution](install/usage.md#choose-a-collision-resolution) before you remove target data or select a drop option.
 
-3. Restart `pcsm`
+3. Restart the {{pcsm.short}} instances. If you use systemd, run this command on each instance host:
 
     ```{.bash data-prompt="$"}
     $ sudo systemctl start pcsm
     ```
 
-4. Start data replication from scratch:
+4. Start replication from the initial sync on the active instance. The example starts an unfiltered run with default options. Pass the intended filters and run options when your run requires them:
 
     ```{.bash data-prompt="$"}
     $ pcsm start
+    $ pcsm status
     ```
+
+    A response of `ok: true` acknowledges the start request. Check the status for `state: "failed"` and a collision error. If the run reports a collision, see [Recover from a namespace collision](#recover-from-a-namespace-collision).
 
 ## Recover from a namespace collision
 

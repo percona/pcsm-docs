@@ -100,7 +100,10 @@ You can use the [ORAS CLI :octicons-link-external-16:](https://oras.land/){:targ
 # Use the per-architecture tag to resolve directly to the image manifest
 oras discover --format tree \
     docker.io/percona/percona-clustersync-mongodb:{{release}}-amd64
+```
 
-# Pull the SBOM artifact using the digest from the discover output
-oras pull docker.io/percona/percona-clustersync-mongodb@sha256:<referrer-digest>
+Set `REFERRER_DIGEST` in your shell to the complete SBOM artifact digest from the discovery output. Include the `sha256:` prefix. Pull the artifact:
+
+```bash
+oras pull "docker.io/percona/percona-clustersync-mongodb@$REFERRER_DIGEST"
 ```

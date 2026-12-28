@@ -25,15 +25,15 @@ During the initial data clone, PCSM clones data and then applies oplog entries o
 
 ### Extend the oplog window if the lag approaches its limit  
 
-1. Evaluate the oplog size required for initial data clone with the following command: 
-      
-    ```{.json data-prompt=">"}
-    > db.getReplicationInfo().timeDiff
+1. Connect to the source replica set with `mongosh`. Run the following command:
+
+    ```javascript
+    db.getReplicationInfo().timeDiff
     ```
 
-    The value you get is the minimum oplog window, in seconds.
+    The result measures how many seconds the source oplog covers at the time of the query. The result reports neither a required minimum window nor an oplog size in bytes.
 
-2. Compare this value to the current sync lag using the `PCSM status` command and the `lagTime` field.  If the `lagTime` approaches the oplog window, extend the window using the `replSetResizeOplog` with a higher `minRetentionHours` value.
+2. In a terminal, run `pcsm status`. Compare the top-level [`lagTimeSeconds`](api.md#get-status) field with the source oplog window. If the lag approaches that window, increase `minRetentionHours` with `replSetResizeOplog`.
 
 ### Improve the sync performance to reduce lag  
 

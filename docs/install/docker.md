@@ -46,7 +46,9 @@ In this example configuration we spin up single-node replica sets in Docker cont
 
 In production, use the minimum recommended [three member replica sets](https://www.mongodb.com/docs/manual/core/replica-set-architecture-three-members/).
 
-If you already have source and target clusters deployed, skip this step.
+Skip this section if you already have source and target clusters.
+
+The sample containers start without access control. Use deployments with authorization enabled to verify the source and target permissions.
 
 1. Create a Docker network:
 
@@ -116,20 +118,32 @@ If you already have source and target clusters deployed, skip this step.
     });'
     ```
 
-5. Create a user for {{pcsm.full_name}} on the target:
+5. Open `mongosh` in the target container:
 
     ```bash
-    docker exec -it psmdb-target mongosh --eval '
-    db.getSiblingDB("admin").createUser({
-      user: "target",
-      pwd: "t0ps3cret",
-      roles: ["backup", "clusterMonitor", "readAnyDatabase"]
-    });'
+    docker exec -it psmdb-target mongosh
     ```
+
+    If the target enforces authorization, authenticate with an account that can manage users and roles.
+
+    If the `target` user does not exist, create the user in `mongosh`:
+
+    ```javascript
+    const admin = db.getSiblingDB("admin")
+    admin.createUser({
+      user: "target",
+      pwd: passwordPrompt(),
+      roles: ["restore", "clusterMonitor", "clusterManager", "readWriteAnyDatabase"]
+    })
+    ```
+
+    If the `target` user exists, update its roles instead. Use the password for that account in the target URI.
 
 ## Start {{pcsm.full_name}} 
 
-Start the {{pcsm.short}} container. You can specify connection strings using environment variables or command-line flags:
+For `failDbs` (the default) and `dropDbs`, follow [Grant the `dropDatabase` privilege](authentication.md#grant-the-dropdatabase-privilege) before you start the container. Grant `dropDatabase` only on target databases the migration may drop. The linked example grants the action on all application databases. The `failColls` and `dropColls` modes don't require this extra grant.
+
+Start the {{pcsm.short}} container with connection strings from environment variables or command-line flags:
 
 === "Environment variables"
 
@@ -159,12 +173,12 @@ Start the {{pcsm.short}} container. You can specify connection strings using env
 
 ??? tip "Additional options"
 
-    You can combine environment variables with command-line flags or add other options:
+    You can combine environment variables with command-line flags. Replace `<source-password>` and `<target-password>` with the passwords for the `source` and `target` users. [Percent-encode special characters](authentication.md#passwords-with-special-characters) in both passwords before substitution. `psmdb-source` and `psmdb-target` are the container names on the `mymongo` Docker network:
 
     ```{.bash data-prompt="$"}
     $ docker run --name pcsm1 --network mymongo -d \
-        -e PCSM_SOURCE_URI="mongodb://source:password@psmdb-source:27017" \
-        -e PCSM_TARGET_URI="mongodb://target:password@psmdb-target:27017" \
+        -e PCSM_SOURCE_URI="mongodb://source:<source-password>@psmdb-source:27017/?authSource=admin" \
+        -e PCSM_TARGET_URI="mongodb://target:<target-password>@psmdb-target:27017/?authSource=admin" \
         -e PCSM_LISTEN_HOST=0.0.0.0 \
         -p 127.0.0.1:2242:2242 \
         percona/percona-clustersync-mongodb:latest \
@@ -208,6 +222,8 @@ Start the {{pcsm.short}} container. You can specify connection strings using env
     ```bash
     docker exec -it pcsm1 pcsm finalize
     ```
+
+    Run `docker exec -it pcsm1 pcsm status` to confirm that `state` reaches `finalized`. Verify that the target contains the expected documents.
 
     !!! note
         This is a one-time operation. You cannot restart the replication after you finalized it. If you run the `start` command, {{pcsm.short}} starts the replication anew, with the initial sync. Starting with version 1.2.0, this new run fails by default because the target databases already exist. See [Choose a collision resolution](usage.md#choose-a-collision-resolution). 

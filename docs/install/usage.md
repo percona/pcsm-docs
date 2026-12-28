@@ -207,13 +207,14 @@ When both include and exclude filters are used, the exclude filter takes precede
 
 === "Command line"
 
-    ```{.bash data-prompt="$"}
-    $ pcsm start \ 
-    --include-namespaces="db1.collection1,db2.collection2" \
-    --exclude-namespaces="db3.collection3"
+    ```bash
+    pcsm start \
+      --include-namespaces="db1.collection1,db2.collection2" \
+      --exclude-namespaces="db3.collection3"
+    pcsm status
     ```
 
-    ??? example "Expected output"
+    ??? example "Expected output from `pcsm start`"
 
         ```{.json .no-copy}
         {
@@ -231,6 +232,8 @@ When both include and exclude filters are used, the exclude filter takes precede
         "excludeNamespaces": ["db3.collection3"]
     }'
     ```
+
+To test this example, seed all three collections on the source before the run. Use a clean test target. Check `pcsm status` until `initialSync.completed` is `true`. Confirm that `db1.collection1` and `db2.collection2` contain their source documents on the target. Confirm that `db3.collection3` is absent from the target.
 
 To replicate the selected collections into a database with a different name, [map the source database](../namespace-mapping.md) when you start the run. The filters keep using the source names.
 

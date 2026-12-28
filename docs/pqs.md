@@ -17,10 +17,10 @@ You'll need to:
 
 ## Export Persistent Query Settings from the source cluster
 
-1. Connect to your source cluster using `mongosh` and run the following command. This command uses the `$querySettings` aggregation stage to retrieve all defined query settings and outputs them as a JSON array to the console.
+1. Connect to the source cluster with `mongosh`. Print all entries from `$querySettings` as an Extended JSON array:
 
     ```javascript
-    db.aggregate([{ $querySettings: {} }])
+    print(EJSON.stringify(db.aggregate([{ $querySettings: {} }]).toArray(), null, 2))
     ```
 
 2. Copy the output array. You will use this data in the next step. If an array is empty, it means that you have not defined any query settings.
@@ -30,17 +30,17 @@ You'll need to:
     ```json
     [
       {
-        queryShapeHash: '7EF99ED4856D6DDF6224F8A728E553ECF016C9D1520BF921277A5D2B6618D125',
-        representativeQuery: {
-          find: 'products',
-          filter: { category: 'example' },
-          '$db': 'inventoryDB'
+        "queryShapeHash": "7EF99ED4856D6DDF6224F8A728E553ECF016C9D1520BF921277A5D2B6618D125",
+        "representativeQuery": {
+          "find": "products",
+          "filter": { "category": "example" },
+          "$db": "inventoryDB"
         },
-        settings: {
-          indexHints: [
+        "settings": {
+          "indexHints": [
             {
-              ns: { db: 'inventoryDB', coll: 'products' },
-              allowedIndexes: [ 'category_index' ]
+              "ns": { "db": "inventoryDB", "coll": "products" },
+              "allowedIndexes": ["category_index"]
             }
           ]
         }
@@ -52,16 +52,13 @@ You'll need to:
 
 For each query setting object you exported from the source, run a command on the destination cluster to apply it. Percona Server for MongoDB uses the `setQuerySettings` command for this purpose.
 
-The key to identifying the query shape depends on the fields available in your exported setting:
+Connect to the target cluster with `mongosh`. If a setting references an index, confirm that the index exists in the target namespace.
 
-* If the query setting includes a `representativeQuery` field, use the value of that field to identify the query.
-* Otherwise, use the `queryShapeHash` field value.
-
-Connect to your destination cluster using `mongosh` and execute the appropriate command for each setting you wish to migrate.
+Use `representativeQuery` to identify the query when the export entry includes that field. If the entry lacks `representativeQuery`, check whether the target lists the exported hash. Use the hash example for a matching target entry.
 
 **Example using `representativeQuery`:**
 
-Based on the first object in the example array above, you would run:
+Use the representative query from the export example:
 
 ```javascript
 db.adminCommand({
@@ -81,15 +78,28 @@ db.adminCommand({
 
 **Example using `queryShapeHash`:**
 
-Based on the second object in the example array, which lacks a `representativeQuery`, you would run:
+List the query settings on the target to check for the exported hash:
 
-```javascript 
+```javascript
+db.aggregate([{ $querySettings: {} }]).toArray()
+```
+
+For a matching entry, pass the full exported hash as a string. Don't wrap the hash in an object. Substitute the hash, namespace, and settings from your export. Reuse the exported settings instead of a comment-only settings object:
+
+```javascript
+const entry = {
+  queryShapeHash: "7EF99ED4856D6DDF6224F8A728E553ECF016C9D1520BF921277A5D2B6618D125",
+  settings: {
+    indexHints: [{
+      ns: { db: "inventoryDB", coll: "products" },
+      allowedIndexes: ["category_index"]
+    }]
+  }
+}
 db.adminCommand({
-   setQuerySettings: { queryShapeHash: "A19F4D5C" },
-   settings: {
-      "comment": "Legacy reporting query, must not use a specific index."
-   }
+  setQuerySettings: entry.queryShapeHash,
+  settings: entry.settings
 })
 ```
 
-The above example assumes the `queryShapeHash` contains a valid value. After applying all the necessary query settings to your destination cluster, your queries will benefit from the same performance optimizations as they did on the source cluster. You can now safely complete the migration cutover process with Percona ClusterSync for MongoDB.
+Check for `ok: 1` in the command response. List the target query settings again before cutover. In this example, verify the hash and the `category_index` hint.
