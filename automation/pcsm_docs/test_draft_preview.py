@@ -115,10 +115,17 @@ class DraftPreviewTests(unittest.TestCase):
             return pr()
         api.side_effect = respond
         draft.report()
-        self.assertEqual(api.call_count, 2)
+        self.assertEqual(api.call_count, 3)
         with patch.dict(os.environ, HEAD_SHA='d' * 40), self.assertRaises(ValueError):
             draft.report()
-        self.assertEqual(api.call_count, 3)
+        self.assertEqual(api.call_count, 4)
+
+    @patch.object(draft, 'gh')
+    def test_concurrent_notes_block_update(self, api):
+        api.side_effect = [pr(), dict(pr(), body=pr()['body'] + '\nAdditional reviewer notes')]
+        with self.assertRaisesRegex(ValueError, 'changed while preparing'):
+            draft.report()
+        self.assertEqual([call.args for call in api.call_args_list], [('pulls/12',), ('pulls/12',)])
 
     @patch.object(versioned_docs, 'git')
     def test_draft_never_seeds_mike_from_publish(self, git):
@@ -147,6 +154,12 @@ class DraftPreviewTests(unittest.TestCase):
                 b'stale' if url == HOST + '/' + bad else b'expected')
             with self.assertRaisesRegex(ValueError, bad):
                 render_staging.compare_snapshot(HOST + '/', SHA, slots, complete=True)
+        html = '<head></head><main>Same page</main>'
+        read.return_value = draft.prepare(html).encode()
+        opener.return_value.open.side_effect = lambda url, timeout: io.BytesIO(
+            html.encode() if url.endswith('/1.2.0/index.html') else read.return_value)
+        with self.assertRaisesRegex(ValueError, '1.2.0/index.html'):
+            render_staging.compare_snapshot(HOST + '/', SHA, slots, complete=True)
 
     def test_workflow_isolation(self):
         workflows = Path(__file__).parents[2] / '.github/workflows'

@@ -188,6 +188,11 @@ def report():
     if body == pr['body']:
         job_summary('The description already contains staging notes. Left it unchanged.')
         return
+    # The per-PR job lock serializes automated reruns. Detect human edits made
+    # while preparing the report and leave the latest description untouched.
+    current, current_release = target(number, head)
+    if current_release != release or current['body'] != pr['body']:
+        raise ValueError('The PR changed while preparing the report. Rerun the preview.')
     saved = gh(f'pulls/{number}', 'PATCH', {'body': body})
     if saved['body'] != body or saved['head']['sha'] != head:
         raise ValueError('Could not confirm the updated description and head.')
