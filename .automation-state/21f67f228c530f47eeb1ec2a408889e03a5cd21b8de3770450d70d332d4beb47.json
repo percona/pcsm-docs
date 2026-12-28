@@ -1,9 +1,1 @@
-{
-  "digest": "56c08f7996fdce95a875fa17f3c014cd06c525119073c38626514e867a48b957",
-  "last_error": "API request failed (HTTP 403); inspect service access. No automatic write retry.",
-  "lock": "automation/pcsm-lock-pcsm-521",
-  "lock_sha": "6abe182266591a243c668cf5219169307bfde4b0",
-  "run_id": "52265330283",
-  "stages": {},
-  "status": "retryable"
-}
+{"digest": "56c08f7996fdce95a875fa17f3c014cd06c525119073c38626514e867a48b957", "last_error": "API request failed (HTTP 403); inspect service access. No automatic write retry.", "lock": "automation/pcsm-lock-pcsm-521", "lock_sha": "f0e8ffcaa375fe430167421d6b66da2ff531f0ee", "run_id": "52265330283", "stages": {}, "status": "locking"}
