@@ -6,7 +6,7 @@ This documentation provides comprehensive information about the features and ope
 
 We recommend you to run the latest version of {{pcsm.short}} to receive all bug fixes and benefit from the new features. For this reason, the documentation always reflects the latest {{pcsm.short}} version. 
 
-To track feature changes, an additional version indication is added where a feature appeared or a change was introduced. Please also take a look at the release notes for detailed information.
+Version notes identify the release that introduces a feature or change. See the [release notes](release-notes.md) for details.
 
 ## Report an issue or request a change
 
