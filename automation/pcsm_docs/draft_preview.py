@@ -13,7 +13,7 @@ from urllib.error import URLError
 from urllib.request import build_opener
 
 from check_version_preview import PREFIX, check, serve
-from render_staging import NoRedirect, SHA, compare_snapshot, read_staged_file, result, updated_body
+from render_staging import NoRedirect, SHA, compare_snapshot, read_staged_file, result, retry_window, updated_body
 from versioned_docs import RELEASE, build_versions, git
 from worker import AUTOMATION_PR_MARKER, REPO, gh, job_summary, workflow_run_url
 
@@ -218,9 +218,10 @@ def preview_check(*, final=False):
 
 def links():
     base, tree = wait_for_deployment()
+    deadline = retry_window()
     for slot in slots():
         expected = subprocess.check_output(['git', 'show', f'{tree}:{slot}/index.html'])
-        actual = read_staged_file(base, slot + '/', len(expected) + 1, time.monotonic() + 120)
+        actual = read_staged_file(base, slot + '/', len(expected) + 1, deadline)
         if actual != expected:
             raise ValueError(f'Unexpected Render home page for {slot}.')
     preview_check()

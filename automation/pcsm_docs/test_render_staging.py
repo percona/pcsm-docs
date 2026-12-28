@@ -24,6 +24,16 @@ def draft(sha=B, body=BODY):
             REVISION=A, PAGES='103', FALLBACK='1', DRAFTS='', RELEASE_SHA=B,
             PREVIOUS_SHA=A)
 class StagingTests(unittest.TestCase):
+    @patch.object(staging.time, 'monotonic')
+    def test_retry_window_starts_only_after_a_failure(self, now):
+        now.return_value = 0
+        deadline = staging.retry_window()
+        now.assert_not_called()
+        now.return_value = 150
+        self.assertEqual(deadline(), 270)
+        now.return_value = 195
+        self.assertEqual(deadline(), 270)
+
     @patch.object(staging.time, 'sleep')
     @patch.object(staging, 'build_opener')
     def test_file_ready_after_marker(self, opener, sleep):
@@ -31,7 +41,7 @@ class StagingTests(unittest.TestCase):
         path = '1.3.0/css/design.css'
         fetch.side_effect = [HTTPError(URL + path, 404, 'Missing', {}, None),
                              io.BytesIO(b'expected')]
-        data = staging.read_staged_file(URL, path, 9, staging.time.monotonic() + 120)
+        data = staging.read_staged_file(URL, path, 9, staging.retry_window())
         self.assertEqual(data, b'expected')
         self.assertEqual(fetch.call_count, 2)
         sleep.assert_called_once_with(3)
@@ -43,7 +53,7 @@ class StagingTests(unittest.TestCase):
         path = 'latest/about-docs.html'
         fetch.side_effect = HTTPError(URL + path, 404, 'Missing', {}, None)
         with self.assertRaisesRegex(RuntimeError, 'HTTP 404 for latest/about-docs.html'):
-            staging.read_staged_file(URL, path, 10, staging.time.monotonic() + 120)
+            staging.read_staged_file(URL, path, 10, staging.retry_window())
         self.assertEqual(fetch.call_count, 5)
         self.assertEqual(sleep.call_count, 4)
 
@@ -53,7 +63,7 @@ class StagingTests(unittest.TestCase):
         for status, remaining in ((403, 120), (302, 120), (503, 0)):
             opener.return_value.open.side_effect = HTTPError(URL, status, 'Failed', {}, None)
             with self.assertRaisesRegex(RuntimeError, f'HTTP {status} for index.html'):
-                staging.read_staged_file(URL, 'index.html', 10, staging.time.monotonic() + remaining)
+                staging.read_staged_file(URL, 'index.html', 10, lambda: staging.time.monotonic() + remaining)
         sleep.assert_not_called()
 
     def test_combined_preview_links_and_measured_results(self):

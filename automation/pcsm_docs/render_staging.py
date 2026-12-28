@@ -1,6 +1,7 @@
 """Verify the PCSM Render snapshot and report only on its exact source revisions."""
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import cache
 import os
 from pathlib import Path
 import re
@@ -48,6 +49,14 @@ def page_content(data):
     return main[0]
 
 
+def retry_window():
+    # Count the shared retry window from the first error, not from the first file.
+    @cache
+    def deadline():
+        return time.monotonic() + 120
+    return deadline
+
+
 def read_staged_file(base, path, limit, deadline):
     """A deployed revision marker can be available before every static file."""
     opener = build_opener(NoRedirect)
@@ -60,7 +69,7 @@ def read_staged_file(base, path, limit, deadline):
             error.close()
             delay = next(delays, None)
             if (error.code not in {404, 502, 503, 504} or delay is None
-                    or time.monotonic() + delay > deadline):
+                    or time.monotonic() + delay > deadline()):
                 raise RuntimeError(f'Render returned HTTP {error.code} for {path}.') from error
             print(f'Render returned HTTP {error.code} for {path}. Retrying in {delay}s.', flush=True)
             time.sleep(delay)
@@ -80,7 +89,7 @@ def compare_snapshot(base, revision, slots, *, complete=False):
         raise ValueError('Incomplete staging snapshot.')
 
     # Share a retry window across workers so widespread 404s cannot stall the job.
-    deadline = time.monotonic() + 120
+    deadline = retry_window()
 
     def compare(path):
         if not re.fullmatch(r'[\w./-]+', path) or '..' in path:
