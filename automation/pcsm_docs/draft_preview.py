@@ -13,9 +13,9 @@ from urllib.error import URLError
 from urllib.request import build_opener
 
 from check_version_preview import PREFIX, check, serve
-from render_staging import NoRedirect, SHA, compare_snapshot, result, updated_body
+from render_staging import NoRedirect, SHA, compare_snapshot, read_staged_file, result, updated_body
 from versioned_docs import RELEASE, build_versions, git
-from worker import AUTOMATION_PR_MARKER, REPO, gh, job_summary
+from worker import AUTOMATION_PR_MARKER, REPO, gh, job_summary, workflow_run_url
 
 STAGE = 'staging/pcsm-draft-previews'
 META = """<meta name="robots" content="noindex,nofollow,noarchive">
@@ -152,7 +152,7 @@ def stage():
     output(revision=git(root, 'rev-parse', 'HEAD').strip())
 
 
-def verify():
+def wait_for_deployment():
     path, base = location()
     revision = os.environ['REVISION']
     tree = git('.', 'rev-parse', f'{revision}:{path}').strip()
@@ -171,10 +171,59 @@ def verify():
         time.sleep(8)
     else:
         raise TimeoutError('The new Render preview did not become available.')
+    return base, tree
+
+
+def verify():
+    base, tree = wait_for_deployment()
     count = compare_snapshot(base, tree, slots(), complete=True)
     fallback = check(base, *slots(), 'previous')
     job_summary(result(slots(), 'previous', count, fallback, base=base))
     output(pages=count, fallback=int(fallback))
+
+
+def preview_check(*, final=False):
+    """Attach links to the draft head, independent of the workflow's own branch."""
+    _, base = location()
+    head = os.environ['HEAD_SHA']
+    run = workflow_run_url()
+    check_id = os.environ.get('PREVIEW_CHECK_ID', '')
+    passed = final and os.environ['VERIFICATION'] == 'success'
+    links = ' · '.join(f'[PCSM {slot[:-2]}]({base}{slot}/)' for slot in slots())
+    if passed:
+        title = 'Both Render previews passed verification'
+        summary = result(slots(), 'previous', int(os.environ['PAGES']),
+                         os.environ['FALLBACK'] == '1', base=base)
+    elif final:
+        title = 'Render preview verification did not complete successfully'
+        summary = ((links + '\n\nBoth home pages opened. ') if check_id else '')
+        summary += f'Full verification did not pass. [Inspect the workflow]({run}).'
+    else:
+        title = 'Both Render previews are available'
+        summary = f'{links}\n\nChecking files and navigation. [View progress]({run}).'
+    payload = {'name': 'Render preview', 'details_url': run,
+               'output': {'title': title, 'summary': summary},
+               'status': 'completed' if final else 'in_progress'}
+    if final:
+        payload['conclusion'] = 'success' if passed else 'failure'
+    if check_id:
+        if not check_id.isdigit():
+            raise ValueError('Invalid preview check ID.')
+        gh('check-runs/' + check_id, 'PATCH', payload)
+    else:
+        created = gh('check-runs', 'POST', dict(payload, head_sha=head))
+        output(check_id=created['id'])
+    job_summary(summary)
+
+
+def links():
+    base, tree = wait_for_deployment()
+    for slot in slots():
+        expected = subprocess.check_output(['git', 'show', f'{tree}:{slot}/index.html'])
+        actual = read_staged_file(base, slot + '/', len(expected) + 1, time.monotonic() + 120)
+        if actual != expected:
+            raise ValueError(f'Unexpected Render home page for {slot}.')
+    preview_check()
 
 
 def report():
@@ -200,4 +249,5 @@ def report():
 
 
 if __name__ == '__main__':
-    {'resolve': resolve, 'build': build, 'stage': stage, 'verify': verify, 'report': report}[sys.argv[1]]()
+    {'resolve': resolve, 'build': build, 'stage': stage, 'verify': verify, 'report': report,
+     'links': links, 'finish-check': lambda: preview_check(final=True)}[sys.argv[1]]()

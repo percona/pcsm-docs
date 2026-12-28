@@ -131,6 +131,55 @@ jobs:
           REVISION: ${{ needs.stage.outputs.revision }}
         run: python automation/pcsm_docs/draft_preview.py verify
 
+  links:
+    needs: [resolve, stage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      checks: write
+    outputs:
+      check_id: ${{ steps.links.outputs.check_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check both Render home pages and show links on the PR
+        id: links
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head }}
+          BASELINE: ${{ needs.resolve.outputs.baseline }}
+          PREVIOUS: ${{ needs.resolve.outputs.previous }}
+          RELEASE: ${{ needs.resolve.outputs.release }}
+          REVISION: ${{ needs.stage.outputs.revision }}
+        run: python3 automation/pcsm_docs/draft_preview.py links
+
+  finish-check:
+    needs: [resolve, links, verify]
+    if: always() && needs.resolve.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Report verification on the draft commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head }}
+          PREVIOUS: ${{ needs.resolve.outputs.previous }}
+          RELEASE: ${{ needs.resolve.outputs.release }}
+          PREVIEW_CHECK_ID: ${{ needs.links.outputs.check_id }}
+          VERIFICATION: ${{ needs.verify.result }}
+          PAGES: ${{ needs.verify.outputs.pages }}
+          FALLBACK: ${{ needs.verify.outputs.fallback }}
+        run: python3 automation/pcsm_docs/draft_preview.py finish-check
+
   report:
     needs: [resolve, verify]
     runs-on: ubuntu-latest
