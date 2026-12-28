@@ -130,6 +130,24 @@ Any change stops the attempt.
 The dispatch `ref: main` selects workflow code.
 The generated documentation PR targets the ticket's Fix version branch.
 
+### Version selector tickets
+
+Use a `[Doc]` title containing `version selector` and describe the requested changes to `mkdocs-base.yml`, `variables.yml`, and `.github/workflows/`. Set **Needs Doc** to **Yes** and use the target release as the sole Fix Version. The worker uses the Jira requirements and the repository's PBM-style selector recipe for this change. It enables Material's Mike provider, sets the release in `variables.yml`, and adds the reviewed `publish-docs.yml` template. The draft uses the existing release-branch validation and Jira backlink.
+
+The PCSM documentation GitHub App needs **Workflows: write** on `pcsm-docs` to open a draft that includes `.github/workflows/publish-docs.yml`. Existing Markdown-only drafts keep their normal validation and publication path.
+
+To preview both series before merging the selector draft, fetch the reviewed earlier release commit and the draft head. Run the following command from a fresh repository checkout after installing `requirements.txt` and configuring a local Git author for Mike commits.
+
+```bash
+python automation/pcsm_docs/versioned_docs.py \
+  --previous-sha "$PREVIOUS_DOCS_SHA" --release-sha "$DRAFT_DOCS_SHA" \
+  --latest previous --output ./versioned-docs-preview
+```
+
+Extract `site.tar` and serve the resulting directory. Check `versions.json`, switching in both directions, the fallback for a missing destination page, and direct links to the previous release notes and `latest`. Mike uses the release value in each source to keep patch releases in the same version slot. The preview builder normalizes the version homepage entries in the sitemap so Material can find equivalent pages while keeping existing `.html` links. Use a fresh checkout for each invocation because the preview creates a local build branch.
+
+After both preview builds pass review, promote the generated workflow to `main` to enable **Build PCSM versioned documentation** in GitHub Actions. The default mode uploads a preview. Select **publish** from `main` to push the reviewed build to `publish`. Keep `latest` on the previous release until the new release is approved, then select `release` for the alias. Verify that the hosting service serves `publish` and preserves explicit version paths and legacy links.
+
 ## Jira rule and API destination
 
 Use an event rule for board 141 with Needs Doc = Yes.
@@ -140,7 +158,7 @@ The rule needs no schedule or separate email action.
 
 Configure the Jira listener to send eligible board 141 transitions to mode `process`.
 Include implementation PR links in the ticket when available. Jira Development activity can also trigger lookup by ticket key. If the PR or commit inventory is incomplete, the worker asks for missing source evidence only when it could change the documentation; unanswered questions do not block draft creation. If Jira reports no implementation PR activity, the worker processes the ticket only when its summary starts with `[Doc]`.
-`[Doc]` tickets without an implementation PR are limited to editorial changes supported by the ticket and existing target-branch documentation; technical behavior changes still require implementation evidence.
+For `[Doc]` tickets without an implementation PR, the worker can make editorial changes supported by Jira and the target-branch docs, or apply the version selector recipe described above. Product behavior changes require implementation evidence.
 All generated documentation PR titles start with `[Automation] [Doc]`. For the same ticket and release, a merged PR does not prevent a new draft PR. An unmerged matching PR is reused unless it has the `wontfix` or `pcsm-docs-ignore-existing` label. If every matching PR has either label, the worker creates a new draft PR. Each new PR uses an event-specific branch. The worker recognizes legacy `[Doc]` and `[TEST]` titles when checking for existing PRs. It does not follow related Jira issues to discover implementation PRs.
 
 After the workflow reaches `main`, open the [workflow page](https://github.com/percona/pcsm-docs/actions/workflows/pcsm-documentation.yml).
