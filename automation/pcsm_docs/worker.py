@@ -1,8 +1,9 @@
 """PCSM event processor. Direct HTTPS APIs only; no Codex or local connections.
 
-All writes are deterministic application code. Model output is limited to exact
-replacements in existing Markdown files. Documentation builds run in an isolated
-container without worker credentials or network access.
+Model output is limited to exact replacements in existing Markdown files.
+Version selector configuration comes from a repository-owned recipe and workflow
+template. Documentation builds run in an isolated container without worker
+credentials or network access.
 """
 import base64
 import copy
@@ -31,6 +32,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from assessment import predict, scorecard
 from quality import broken_rendered_links
+from versioned_docs import VersionedDocsError, selector_changes, selector_requested, WORKFLOW as VERSIONED_DOCS_WORKFLOW
 
 SITE = 'https://perconadev.atlassian.net'
 REPO = 'percona/pcsm-docs'
@@ -2810,11 +2812,58 @@ def estimate_draft(proposal, evidence, changes):
         proposal['_estimate'] = None
 
 
+def draft_version_selector(info, evidence, checkout, root):
+    try:
+        changes = selector_changes(checkout, info['release'])
+    except VersionedDocsError as exc:
+        raise Blocked(str(exc)) from None
+    if not changes:
+        raise Blocked('The version selector configuration, release metadata, and publishing workflow are already present.')
+
+    image = build_image(checkout, root)
+    build_docs(checkout, root / 'baseline', image)
+    for name, content in changes.items():
+        path = checkout / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding='utf-8')
+    build_docs(checkout, root / 'site', image)
+    validate_rendered_links(root / 'baseline', root / 'site')
+
+    jira_url = evidence['jira']['url']
+    pbm = 'https://github.com/percona/pbm-docs/blob/c178d38f2a4647765f236dd8af67abb11d0bc2b5/'
+    claims = [
+        {'claim': 'Enable Material’s Mike provider for the PCSM selector.',
+         'source': pbm + 'mkdocs-base.yml', 'locator': 'extra.version.provider'},
+        {'claim': 'Use the full Jira release in variables.yml and the major.minor label in the selector.',
+         'source': jira_url, 'locator': 'Release branches and version metadata'},
+        {'claim': 'Build both reviewed source revisions, keep the current default until cutover, and publish the generated version metadata.',
+         'source': jira_url, 'locator': 'Publishing workflow and hosting'},
+    ]
+    proposal = {
+        '_versioned_docs': True,
+        '_quality_sources': [pbm + 'mkdocs-base.yml', pbm + '.github/workflows/main.yaml'],
+        'summary': ('Configure the PCSM documentation version selector and publishing workflow. '
+                    'The release branch passed the strict MkDocs build and relative-link comparison.\n\n'
+                    'For the two-version preview, use the reviewed previous release commit and this draft head. '
+                    'Run `automation/pcsm_docs/versioned_docs.py` after installing the docs dependencies, '
+                    'or use the documented GitHub workflow once its file is available on `main`. '
+                    'Keep `latest` on the previous release during preview and verify both version paths, '
+                    'equivalent-page switching, the fallback page, and the previous release-note URL.'),
+        'claims': claims,
+        'requirements': claims + [{'claim': 'Verify both builds, their selector entries, and existing URLs in a shared preview.',
+                                   'source': jira_url, 'locator': 'Acceptance criteria'}],
+        'clarifications': [],
+    }
+    return proposal, changes
+
+
 def draft_and_build(info, evidence, root):
     checkout = root / 'docs'
     command(['git', 'clone', '--quiet', '--no-checkout', 'https://github.com/' + REPO + '.git', str(checkout)],
             label='Git clone')
     command(['git', 'checkout', '--detach', info['sha']], cwd=checkout, label='Git checkout')
+    if evidence.get('documentation_only') and selector_requested(info['issue'], json.dumps(evidence['jira'].get('description'))):
+        return draft_version_selector(info, evidence, checkout, root)
     files = {str(p.relative_to(checkout)): p.read_text() for p in (checkout / 'docs').rglob('*.md') if not p.is_symlink()}
     evidence = dict(evidence)
     implementation_docs, unavailable = collect_implementation_docs(evidence)
@@ -3022,10 +3071,17 @@ def publish(info, proposal, changes, state, event, source_prs=()):
     state.data['head'] = head
     state.data['stages']['publication'] = 'starting'
     state.save()
-    new_commit = create_draft_commit(info['issue']['key'], info['sha'], changes)
-    # A pre-existing head is never overwritten. Reconcile an interrupted run manually.
-    gh('git/refs', 'POST', {'ref': 'refs/heads/' + head, 'sha': new_commit})
-    title = '[Automation] [Doc] ' + info['issue']['key'] + ': feature documentation'
+    try:
+        new_commit = create_draft_commit(info['issue']['key'], info['sha'], changes)
+        # A pre-existing head is never overwritten. Reconcile an interrupted run manually.
+        gh('git/refs', 'POST', {'ref': 'refs/heads/' + head, 'sha': new_commit})
+    except ApiError as exc:
+        if VERSIONED_DOCS_WORKFLOW in changes and exc.status in {403, 404, 422}:
+            job_summary('For a draft changing a workflow, verify the PCSM GitHub App has repository Workflows write '
+                        'access and check the draft branch rules before retrying.')
+        raise
+    description = 'versioned documentation setup' if proposal.get('_versioned_docs') else 'feature documentation'
+    title = '[Automation] [Doc] ' + info['issue']['key'] + ': ' + description
     pr = gh('pulls', 'POST', {'head': head, 'base': info['base'], 'draft': True,
                               'title': title, 'body': draft_body(info, proposal, new_commit)})
     saved = gh('pulls/' + str(pr['number']))
@@ -3101,7 +3157,7 @@ def draft_body(info, proposal, draft_sha):
         '\n\n### First-draft quality scorecard\n\n'
         f'- First draft: [{draft_sha[:12]}](https://github.com/{REPO}/commit/{draft_sha})\n'
         f'- Target PCSM release: `{info["release"]}`. Docs base: `{info["sha"]}`.\n'
-        '- Pinned implementation evidence: '
+        + ('- Pinned configuration references: ' if proposal.get('_versioned_docs') else '- Pinned implementation evidence: ')
         + (', '.join(sources) if sources else 'No implementation commit available in the verified inputs.')
         + '\n\nReview as usual on GitHub. No checklist or manual score is required.'
     )
