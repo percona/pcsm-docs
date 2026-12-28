@@ -2,7 +2,7 @@
 
 !!! note ""
 
-    This is the documentation for the latest release, **{{pcsm.short}} {{release}}** ([Release Notes](release-notes/{{release}}.md)).
+    This documentation covers **{{pcsm.short}} {{release}}**. See the [release notes](release-notes.md).
 
 
 --8<-- "pcsm-description.md"
