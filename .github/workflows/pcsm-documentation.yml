@@ -30,6 +30,11 @@ on:
         description: PCSM version tested in Jira for regenerate (for example, 1.2.0)
         type: string
         required: false
+      jira_read_only:
+        description: Skip the Jira backlink when replaying a transition without Jira writes
+        required: false
+        default: false
+        type: boolean
       test_results_url:
         description: Optional public GitHub attachment URL for the tested version (regenerate only)
         required: false
@@ -75,6 +80,7 @@ jobs:
           PCSM_ISSUE_KEY: ${{ inputs.issue_key }}
           PCSM_TEST_RESULTS_URL: ${{ inputs.test_results_url }}
           PCSM_TESTED_VERSION: ${{ inputs.tested_version }}
+          PCSM_JIRA_READ_ONLY: ${{ inputs.jira_read_only }}
           PCSM_EVENT_JSON: ${{ inputs.event_json }}
           JIRA_EMAIL: ${{ secrets.PCSM_JIRA_EMAIL }}
           JIRA_API_TOKEN: ${{ secrets.PCSM_JIRA_API_TOKEN }}
@@ -126,6 +132,7 @@ jobs:
       - name: Research, draft, validate, and publish
         id: publish
         env:
+          PCSM_JIRA_READ_ONLY: ${{ inputs.jira_read_only }}
           PCSM_EVENT_JSON: ${{ inputs.event_json }}
           PCSM_ISSUE_KEY: ${{ inputs.issue_key }}
           PCSM_TEST_RESULTS_URL: ${{ inputs.test_results_url }}

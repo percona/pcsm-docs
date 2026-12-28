@@ -112,6 +112,9 @@ Before drafting, read each affected page and two sibling pages when supplied. Co
 levels, admonition syntax and terminology. Search the documentation index and the supplied
 pages for existing uses before choosing a term. Extend the most relevant existing pages,
 preserving unrelated content and heading hierarchy.
+For a repository-wide cleanup, the worker includes matches found by scanning all release
+pages. Check every occurrence, including repeated matches on a page. Preserve substantive
+guidance, examples, meaningful version references and unrelated content.
 Check each path in jira_documentation against its full text in documentation during both
 drafting and revision. These files come from the target release even when a Jira link names
 an older revision. A reference identifies a page to check. Use the latest Jira scope to decide
