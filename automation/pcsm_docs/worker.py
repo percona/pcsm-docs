@@ -1767,6 +1767,42 @@ def validate_examples(files, changes):
                               'Check quoting, placeholders, and line continuations.')
 
 
+def jira_heading_names(description):
+    """Collect comparable titles from Markdown or Jira rich text without copying ticket text into a PR."""
+    if isinstance(description, str):
+        headings = re.findall(r'^#{1,6}[ \t]+(.+)$', description, re.MULTILINE)
+    elif isinstance(description, dict):
+        headings = [''.join(jira_content(node)) for node in description.get('content', [])
+                    if node.get('type') == 'heading']
+    else:
+        return set()
+    names = set()
+    for heading in headings:
+        title = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', heading)
+        title = re.sub(r'[*`]', '', title).strip()
+        title = re.sub(r'^\d+(?:\.\d+)*[.):]\s+', '', title).strip()
+        if title:
+            names.add(' '.join(title.casefold().split()))
+    return names
+
+
+def validate_jira_sections(proposal, ticket):
+    """Check the model's selected names without inferring relevance from adjacent numbers."""
+    headings = jira_heading_names(ticket.get('description'))
+    for item in proposal['claims'] + proposal.get('requirements', []):
+        if item['source'] != ticket.get('url'):
+            continue
+        locator = ' '.join(item['locator'].casefold().split())
+        if re.search(r'§|\bsections?\s*#?\d|^\d+(?:[.):,–—-]|\s|$)', locator):
+            raise Blocked('Replace numeric Jira references with only the relevant section titles. '
+                          'Use the heading text without its number. Never expand a range mechanically.')
+        if not headings or locator in headings or re.fullmatch(r'summary|comment #?\d+|topic: .+', locator):
+            continue
+        if any(title not in headings for title in locator.split(' / ')):
+            raise Blocked('Use exact Jira heading names separated by " / " for each claim or requirement. '
+                          'Use a comment ID or a public-safe Topic: label if no heading applies.')
+
+
 def validated_model_response(files, evidence, allowed_sources, instruction, minimal_style_pass=False):
     report_model_input_size(evidence, 'Pass 2' if minimal_style_pass else 'Draft')
     trim_optional_upstream_content(evidence, allowed_sources)
@@ -1777,6 +1813,7 @@ def validated_model_response(files, evidence, allowed_sources, instruction, mini
     def validate(proposal):
         requested = set(source_context.get('jira_documentation', []))
         changes = apply_edits(visible_files, proposal, allowed_sources, requested)
+        validate_jira_sections(proposal, source_context.get('jira', {}))
         unchanged = set()
         for item in proposal.get('unchanged_pages', []):
             path, reason = item['path'], item['reason']
@@ -3159,6 +3196,7 @@ def draft_and_build(info, evidence, root):
     reviewed = validated_model_response(
         files, {'sources': revised_evidence, 'proposal': proposal}, sources,
         'Pass 2: revise the draft and perform final cleanup. Check each claim against complete source evidence. '
+        'For each Jira heading, check the exact part of the claim it supports. Remove unrelated headings. '
         'Treat linked implementation sources as intended for the Jira Fix Version unless a source explicitly targets another release. Do not call a feature available or shipped without release-specific evidence. Ask about a conflicting release target only when it changes this draft. Retain all source-supported feature behavior for human review. '
         'Keep unsupported claims out of the documentation. Check each prior clarification against the '
         'supplied implementation, tests, and release evidence. Keep only one question per genuinely unresolved issue. '
@@ -3461,7 +3499,7 @@ def draft_body(info, proposal, draft_sha):
     lines.extend(['', '| Claim | Source |', '| --- | --- |'])
     for item in proposal['claims'][:3]:
         source = item['source']
-        locator = compact_text(item['locator'], 55)
+        locator = compact_text(item['locator'], 240 if source == jira_url else 55)
         label = key if source == jira_url else 'Source'
         link = f'[{label}](<{source}>)' if len(source) <= 280 else 'See full report'
         lines.append(f"| {compact_text(item['claim'], 140)} | {link} · {locator} |")

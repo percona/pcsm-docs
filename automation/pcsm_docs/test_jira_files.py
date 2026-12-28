@@ -107,6 +107,49 @@ class JiraFiles(unittest.TestCase):
         with self.assertRaisesRegex(w.Blocked, 'Shell syntax'):
             w.apply_edits(context, draft, {self.source}, requested)
 
+    def test_numeric_citations_trigger_correction_to_the_relevant_headings(self):
+        ticket = {'url': self.source, 'description': (
+            '## 1. Set up the target\n## 2. Configure access\n'
+            '## 3. Filter the initial copy\n## 4. Reset replication and verify the remaining data')}
+        files = {'docs/usage.md': 'Original.'}
+        bad = self.proposal(files)
+        bad['claims'][0].update(claim='Filter the copy and reset replication.', locator='Description §§1–4')
+        names = 'Filter the initial copy / Reset replication and verify the remaining data'
+        fixed = self.proposal(files)
+        fixed['claims'][0].update(claim=bad['claims'][0]['claim'], locator=names)
+        with patch.object(w, 'model_response', side_effect=[bad, fixed]) as model:
+            result = w.validated_model_response(files, {'sources': {'jira': ticket}}, {self.source}, 'Review')
+            self.assertIn('relevant section titles', model.call_args_list[1].args[0]['validation_error'])
+        info = {'issue': {'key': 'PCSM-123'}, 'release': '1.2.0', 'sha': 'base'}
+        for render in (w.draft_body, w.draft_report):
+            body = render(info, result, 'a' * 40)
+            self.assertIn(names, body)
+            self.assertNotIn('Set up the target', body)
+            self.assertNotIn('Configure access', body)
+            self.assertNotIn('§', body)
+
+    def test_jira_rich_text_heading_and_other_sources(self):
+        ticket = {'url': self.source, 'description': {'type': 'doc', 'content': [
+            {'type': 'heading', 'content': [{'type': 'text', 'text': '5. Import '},
+                                            {'type': 'text', 'text': 'query settings'}]}]}}
+        draft = self.proposal(['docs/usage.md'])
+        draft['claims'][0]['locator'] = 'Import query settings'
+        draft['requirements'] = [{'source': self.source, 'locator': 'Comment 123'},
+                                 {'source': self.repo, 'locator': 'docs/usage.md lines 1–4'}]
+        w.validate_jira_sections(draft, ticket)
+        for invalid in ('§5', 'section 5', 'sections 3 and 4', '5. Import query settings',
+                        'Invented title', 'Import query settings / Invented title'):
+            draft['requirements'][0]['locator'] = invalid
+            with self.subTest(invalid=invalid), self.assertRaises(w.Blocked):
+                w.validate_jira_sections(draft, ticket)
+
+    def test_topic_and_comment_fallbacks_do_not_require_numbered_sections(self):
+        draft = self.proposal(['docs/usage.md'])
+        for description in ('Unstructured ticket', '## Private details'):
+            for locator in ('Topic: Connection settings', 'Comment 456', 'Summary'):
+                draft['claims'][0]['locator'] = locator
+                w.validate_jira_sections(draft, {'url': self.source, 'description': description})
+
     def test_relative_paths_comments_manual_links_and_deduplication(self):
         files = {'docs/a.md': 'A', 'docs/install/b.md': 'B', 'docs/c.md': 'C', 'docs/d.md': 'D'}
         ticket = {'summary': 'Fix ./docs/a.md', 'description': 'a.md\ninstall/b.md',
