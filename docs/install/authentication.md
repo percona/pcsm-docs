@@ -94,11 +94,11 @@ When you [install PCSM from repositories](repos.md), the environment file is cre
 
 === "Replica sets"
 
-    List all replica set members of the source and target clusters in the respective MongoDB connection string URIs to ensure {{pcsm.short}} can reach each of them:
+    List all members of each replica set in its connection string so {{pcsm.short}} can reach each member. [Percent-encode special characters](#passwords-with-special-characters) in the passwords for `source` and `target`. Substitute those passwords for `<source-password>` and `<target-password>`, respectively:
 
     ```{.text .no-copy}
-    PCSM_SOURCE_URI="mongodb://source:mys3cretpAssword@mysource1:27017,mysource2:27017,mysource3:27017/"
-    PCSM_TARGET_URI="mongodb://target:tops3cr3t@mytarget1:27017,mytarget2:27017,mytarget3:27017/"
+    PCSM_SOURCE_URI="mongodb://source:<source-password>@mysource1:27017,mysource2:27017,mysource3:27017/?authSource=admin"
+    PCSM_TARGET_URI="mongodb://target:<target-password>@mytarget1:27017,mytarget2:27017,mytarget3:27017/?authSource=admin"
     ```
 
 === "Sharded clusters"

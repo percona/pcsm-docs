@@ -116,20 +116,36 @@ If you already have source and target clusters deployed, skip this step.
     });'
     ```
 
-5. Create a user for {{pcsm.full_name}} on the target:
+5. Open `mongosh` on the target:
 
     ```bash
-    docker exec -it psmdb-target mongosh --eval '
-    db.getSiblingDB("admin").createUser({
-      user: "target",
-      pwd: "t0ps3cret",
-      roles: ["backup", "clusterMonitor", "readAnyDatabase"]
-    });'
+    docker exec -it psmdb-target mongosh
     ```
+
+    If the deployment enforces access control, authenticate with an account that can manage users in `admin`.
+
+    If the `target` user does not exist, run the following in `mongosh`:
+
+    ```javascript
+    const admin = db.getSiblingDB("admin")
+    admin.createUser({
+      user: "target",
+      pwd: passwordPrompt(),
+      roles: ["restore", "clusterMonitor", "clusterManager", "readWriteAnyDatabase"]
+    })
+    ```
+
+    Use the password from the prompt in the target connection string. If the `target` user already exists, update its roles instead.
 
 ## Start {{pcsm.full_name}} 
 
-Start the {{pcsm.short}} container. You can specify connection strings using environment variables or command-line flags:
+The example MongoDB containers start without access control. To verify the roles, test against deployments that enforce access control.
+
+For `failDbs` (the default) or `dropDbs`, [grant the `dropDatabase` action](authentication.md#grant-the-dropdatabase-privilege) on the target before you start the {{pcsm.short}} container. Limit the grant to the application databases the migration may drop. `failColls` and `dropColls` don't require this grant.
+
+The names `psmdb-source` and `psmdb-target` identify the containers on the `mymongo` Docker network. [Percent-encode special characters](authentication.md#passwords-with-special-characters) in the passwords before you substitute them in the connection strings.
+
+Start the {{pcsm.short}} container with either environment variables or command-line flags:
 
 === "Environment variables"
 
@@ -159,12 +175,12 @@ Start the {{pcsm.short}} container. You can specify connection strings using env
 
 ??? tip "Additional options"
 
-    You can combine environment variables with command-line flags or add other options:
+    You can combine environment variables with command-line flags or add other options. Replace `<source-password>` and `<target-password>` with the URI-encoded passwords for `source` and `target`, respectively:
 
     ```{.bash data-prompt="$"}
     $ docker run --name pcsm1 --network mymongo -d \
-        -e PCSM_SOURCE_URI="mongodb://source:password@psmdb-source:27017" \
-        -e PCSM_TARGET_URI="mongodb://target:password@psmdb-target:27017" \
+        -e PCSM_SOURCE_URI="mongodb://source:<source-password>@psmdb-source:27017/?authSource=admin" \
+        -e PCSM_TARGET_URI="mongodb://target:<target-password>@psmdb-target:27017/?authSource=admin" \
         -e PCSM_LISTEN_HOST=0.0.0.0 \
         -p 127.0.0.1:2242:2242 \
         percona/percona-clustersync-mongodb:latest \
@@ -208,6 +224,8 @@ Start the {{pcsm.short}} container. You can specify connection strings using env
     ```bash
     docker exec -it pcsm1 pcsm finalize
     ```
+
+    Run `docker exec -it pcsm1 pcsm status` until `state` shows `finalized`. Verify that the target contains the expected source documents.
 
     !!! note
         This is a one-time operation. You cannot restart the replication after you finalized it. If you run the `start` command, {{pcsm.short}} starts the replication anew, with the initial sync. Starting with version 1.2.0, this new run fails by default because the target databases already exist. See [Choose a collision resolution](usage.md#choose-a-collision-resolution). 
