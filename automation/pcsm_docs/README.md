@@ -194,11 +194,11 @@ The generated documentation PR targets the ticket's Fix version branch.
 
 Use a `[Doc]` title containing `version selector` and describe the requested changes to `mkdocs-base.yml`, `variables.yml`, and `.github/workflows/`. Set **Needs Doc** to **Yes** and use the target release as the sole Fix Version. The release draft enables the selector, sets the full release version, updates the Versions section and removes requests for known missing assets. The automation app only writes documentation and configuration to the release draft. It does not need permission to modify workflows.
 
-The manual **Build PCSM versioned documentation** workflow supports read-only previews from a review branch. Only `main` can publish. Choose **preview** and provide both reviewed commit SHAs. Keep **latest** on **previous** until the release is approved. The builder stages the navigation and asset fixes in temporary worktrees for both versions without changing the source commits.
+The manual **Build PCSM versioned documentation** workflow supports read-only previews from a review branch. Only `main` can publish. Choose **preview** and provide both reviewed commit SHAs. Keep `latest` set to `previous` until the release team approves the rollout. The builder stages the navigation and asset fixes in temporary worktrees for both versions without changing the source commits.
 
 For the 1.2 series, the original branch tip is `7e74ee35b0ded55b063e75a82ca6c9ec595cb95d`. Render built the release merge `7e10a6c2b0d4a1710b69ea2f7f8baf5a3bd2ce59` on December 21, 2026. These revisions have identical documentation and build configuration. Use the reviewed branch tip when testing against the restored source branch.
 
-Chrome checks the generated archive before upload. It verifies the current version check mark and accessible state, both switching directions, the latest alias, bookmarks and release notes. If the newer sitemap has a page missing from the older one, the test checks the fallback to the older home page. Keep the selector files in `automation/pcsm_docs/selector/` in sync with the release draft. Generation stops for manual review if existing files differ.
+Chrome checks the generated archive before upload. It verifies the current version check mark and accessible state, both switching directions, the default alias, bookmarks, and release notes. If the newer sitemap has a page missing from the older one, the test checks the fallback to the older home page. Keep the selector files in `automation/pcsm_docs/selector/` in sync with the release draft. Generation stops for manual review if existing files differ.
 
 To preview both series before merging the selector draft, fetch the reviewed earlier release commit and the draft head. Run the following command from a fresh repository checkout after installing `requirements.txt` and configuring a local Git author for Mike commits.
 
@@ -210,14 +210,20 @@ python automation/pcsm_docs/versioned_docs.py \
 
 Extract `site.tar` and serve the resulting directory. Check `versions.json`, switching in both directions, the fallback for a missing destination page, and direct links to the previous release notes and `latest`. Mike uses the release value in each source to keep patch releases in the same version slot. The preview builder normalizes the version homepage entries in the sitemap so Material can find equivalent pages while keeping existing `.html` links. Use a fresh checkout for each invocation because the preview creates a local build branch.
 
-For release publication, dispatch **publish** on main with reviewed inputs. Only that job needs repository contents write access to push the generated branch. Set Render to serve the root of the publish branch under the PCSM site prefix. Preserve symlinks or map the latest alias to its selected version. Serve files before any fallback rule. Mike redirects the site root to latest. Static HTML redirects keep old bookmarks, query strings and fragments working under the site prefix. Do not redirect explicit version paths or latest back to the root.
+#### Publish and verify the site
 
-After the hosting change, verify the public site with Chrome and Python 3.12 from a checkout that contains both commits. Use the same full SHAs and latest selection as the build. The hosted check only reads the public site.
+1. After release approval, run **publish** on `main` with reviewed inputs. Only the publish job needs repository contents write access. Confirm that the `publish` branch contains `versions.json`, both release directories, and the default alias.
+2. On a staging Render static site, select `publish` as the source branch. Use a no-op build command such as `true` and serve the repository root (`.`). The branch contains the built site. Running `mkdocs build` against `main` and serving `site/` only builds one version.
+3. Verify the staging site under the PCSM site prefix. Serve existing files before fallback rules. Preserve symlinks or map `latest/` to the selected release. Keep the version directories and `latest/` reachable. Mike sends the root to `latest/`. Static redirects preserve bookmarks, query strings, and fragments.
+4. Record the original branch, build command, and publish directory before switching the production service. Use the verified staging settings only after approval. Restore the recorded settings if the public checks fail.
+
+After the hosting change, verify the public site with Chrome and Python 3.12 from a checkout that contains both commits. Use the same full SHAs and default release as the build. The hosted check only reads the public site.
 
 ```bash
 python -m pip install playwright==1.56.0
 PREVIOUS_SHA="$PREVIOUS_DOCS_SHA" RELEASE_SHA="$DRAFT_DOCS_SHA" \
-  python automation/pcsm_docs/check_version_preview.py --hosted --latest previous
+  python automation/pcsm_docs/check_version_preview.py --hosted \
+  --latest previous
 ```
 
 ## Jira rule and API destination
