@@ -47,6 +47,10 @@ LOCK_VERIFY_DELAY_SECONDS = 1
 API_READ_RETRY_STATUSES = {408, 429, 500, 502, 503, 504}
 API_READ_MAX_RETRY_DELAY = 10
 AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
+RENDER_START = '<!-- pcsm-render:start -->'
+RENDER_END = '<!-- pcsm-render:end -->'
+RENDER_PENDING = (f'{RENDER_START}\n**Generating the Render preview.** '
+                  f'Links will appear here automatically once the checks pass.\n{RENDER_END}')
 SME_QUESTIONS_HEADING = '### Needs dev confirmation'
 IGNORE_EXISTING_PR_LABEL = 'pcsm-docs-ignore-existing'
 CREATE_RELEASE_BRANCH_LABEL = 'pcsm-docs-create-release-branch'
@@ -3525,6 +3529,8 @@ def draft_body(info, proposal, draft_sha):
     run = workflow_run_url()
     title = proposal['summary'].strip().split('\n', 1)[0]
     lines = [AUTOMATION_PR_MARKER, f'[{key}]({jira_url}) · {compact_text(title, 180)}']
+    if os.getenv('PCSM_DRAFT_RENDER_URL'):
+        lines.extend(['', RENDER_PENDING])
     proof = info.get('test_results_url')
     if info.get('tested_version'):
         source = f'[Submitted test results]({proof})' if proof else f'[Jira test results]({jira_url})'

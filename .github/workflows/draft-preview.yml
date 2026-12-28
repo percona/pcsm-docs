@@ -182,6 +182,7 @@ jobs:
 
   report:
     needs: [resolve, verify]
+    if: always() && needs.resolve.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -197,6 +198,7 @@ jobs:
           HEAD_SHA: ${{ needs.resolve.outputs.head }}
           PREVIOUS: ${{ needs.resolve.outputs.previous }}
           RELEASE: ${{ needs.resolve.outputs.release }}
+          VERIFICATION: ${{ needs.verify.result }}
           PAGES: ${{ needs.verify.outputs.pages }}
           FALLBACK: ${{ needs.verify.outputs.fallback }}
         run: python3 automation/pcsm_docs/draft_preview.py report

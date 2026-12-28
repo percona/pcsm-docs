@@ -137,6 +137,7 @@ jobs:
           PCSM_ISSUE_KEY: ${{ inputs.issue_key }}
           PCSM_TEST_RESULTS_URL: ${{ inputs.test_results_url }}
           PCSM_TESTED_VERSION: ${{ inputs.tested_version }}
+          PCSM_DRAFT_RENDER_URL: ${{ vars.PCSM_DRAFT_RENDER_URL }}
           PCSM_REPORT_DIR: ${{ runner.temp }}/pcsm-reports
           PCSM_DOCS_ENABLED: ${{ vars.PCSM_DOCS_ENABLED }}
           PCSM_MODE: ${{ inputs.mode }}
