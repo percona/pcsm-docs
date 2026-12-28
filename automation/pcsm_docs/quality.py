@@ -8,6 +8,7 @@ from html.parser import HTMLParser
 from urllib.parse import unquote, urlsplit
 
 TECHNICAL_TARGET = 95
+COVERAGE_TARGET = 95
 EDITORIAL_TARGET = 80
 PILOT_SIZE = 20
 EDITORIAL_CHECKS = {

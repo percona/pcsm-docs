@@ -29,7 +29,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from quality import EDITORIAL_CHECKS, EDITORIAL_TARGET, TECHNICAL_TARGET, broken_rendered_links
+from assessment import predict, scorecard
+from quality import broken_rendered_links
 
 SITE = 'https://perconadev.atlassian.net'
 REPO = 'percona/pcsm-docs'
@@ -2764,6 +2765,51 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
     return reviewed
 
 
+def scoring_evidence(evidence):
+    """Supply read-only, release-pinned CLI evidence for documentation-only tickets."""
+    release = evidence.get('release') or ''
+    if (not evidence.get('documentation_only') or evidence.get('implementation_docs')
+            or not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+', release)):
+        return evidence
+    root = f'https://api.github.com/repos/{SOURCE_REPO}'
+    # Only fixed public files from the exact release. Never follow ticket URLs or fall back to dev.
+    try:
+        revision = api(f'{root}/commits/v{release}', '', timeout=8)['sha']
+        if not re.fullmatch('[0-9a-f]{40}', revision):
+            return evidence
+    except (Blocked, OSError, KeyError, TypeError, ValueError):
+        return evidence
+    docs = []
+    for path in ('main.go', 'config/config.go'):
+        try:
+            data = api(f'{root}/contents/{path}?ref={revision}', '', timeout=8)
+            if data['type'] != 'file' or data['encoding'] != 'base64':
+                continue
+            content = base64.b64decode(data['content']).decode('utf-8')
+            if len(content) <= 100_000:
+                docs.append({'url': f'https://github.com/{SOURCE_REPO}/blob/{revision}/{path}',
+                             'content': content, 'full_source_file': True})
+        except (Blocked, OSError, KeyError, TypeError, ValueError):
+            continue
+    if not docs:
+        return evidence
+    return dict(evidence, implementation_docs=docs,
+                allowed_claim_sources=sorted(set(evidence['allowed_claim_sources'])
+                                             | {doc['url'] for doc in docs}))
+
+
+def estimate_draft(proposal, evidence, changes):
+    # Scores are advisory. Never discard a validated draft if the estimator is unavailable.
+    try:
+        scoped = scoring_evidence(evidence)
+        proposal['_estimate'] = predict(model_response, proposal, scoped, changes)
+        if scoped is not evidence:
+            proposal['_quality_sources'] = sorted(set(proposal.get('_quality_sources', []))
+                                                  | {doc['url'] for doc in scoped['implementation_docs']})
+    except Exception:
+        proposal['_estimate'] = None
+
+
 def draft_and_build(info, evidence, root):
     checkout = root / 'docs'
     command(['git', 'clone', '--quiet', '--no-checkout', 'https://github.com/' + REPO + '.git', str(checkout)],
@@ -2863,6 +2909,7 @@ def draft_and_build(info, evidence, root):
         except Exception as exc:
             job_summary(f'The continuation did not produce a validated draft ({type(exc).__name__}). '
                         'Publishing the first draft with its review question.')
+    estimate_draft(reviewed, evidence, changes)
     return reviewed, changes
 
 
@@ -2935,6 +2982,7 @@ def draft_continuation(files, evidence, remaining, first):
     for edit in first['edits']:
         if edit['path'] in changes and changes[edit['path']].count(edit['new']) < files[edit['path']].count(edit['new']):
             raise Blocked('Continuation edits must preserve the first draft.')
+    estimate_draft(reviewed, context, changes)
     return reviewed, changes
 
 
@@ -3055,20 +3103,22 @@ def draft_body(info, proposal, draft_sha):
         f'- Target PCSM release: `{info["release"]}`. Docs base: `{info["sha"]}`.\n'
         '- Pinned implementation evidence: '
         + (', '.join(sources) if sources else 'No implementation commit available in the verified inputs.')
-        + f'\n- Engineering review: pending. Target is {TECHNICAL_TARGET}% of technical items with no critical failure.'
-        + f'\n- Documentation review: pending. Target is {EDITORIAL_TARGET}% of the five editorial checks.'
-        + '\n\nScore this commit before human edits. Include required omissions and unsupported items '
-          'in the technical denominator. Add or deduplicate items found during review.'
+        + '\n\nReview as usual on GitHub. No checklist or manual score is required.'
     )
-    requirements = proposal.get('requirements', [])
-    if requirements:
-        body += ('\n\n| Required technical check | Source | Locator |\n| --- | --- | --- |\n'
-                 + quality_rows(requirements))
-    body += '\n\nEditorial checks:\n\n' + '\n'.join(f'- [ ] {label}' for label in EDITORIAL_CHECKS.values())
+    estimate = scorecard(proposal.get('_estimate'), draft_sha)
+    if len(body) + len(estimate) < 60000:
+        body += '\n\n' + estimate
+    else:
+        body += '\n\nAI estimate omitted because its evidence exceeds the PR description limit.'
+    if not proposal.get('_estimate') and proposal.get('requirements'):
+        body += ('\n\n| Requirement | Source | Locator |\n| --- | --- | --- |\n'
+                 + quality_rows(proposal['requirements']))
     clarifications = proposal.get('clarifications', [])
     if clarifications:
         body += (f'\n\n{SME_QUESTIONS_HEADING}\n\n'
                  + '\n'.join('- ' + question.strip() for question in clarifications))
+    if len(body) > 65000 and estimate in body:
+        body = body.replace(estimate, 'AI estimate omitted to preserve reviewer questions.', 1)
     return body
 
 
