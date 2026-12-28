@@ -47,6 +47,17 @@ The model receives the ticket summary, full description, relevant Jira comments 
 
 The worker checks Markdown paths, unique page names, PCSM manual links and PCSM docs GitHub file links in the Jira summary, description and comments. It reads the files from the selected release checkout. A link to an earlier revision identifies the file without changing the release under review. Named files take priority over optional background pages and can exceed the usual 80,000-character selection budget. If the required files exceed the draft input allowance, the run reports the paths and stops before publication.
 
+For repository-wide requests such as “scan all Markdown pages”, the worker checks every
+Markdown page under `docs/` on the target release. Pages matching quoted text, inline code
+or a named page title join the required files before optional pages are ranked.
+The worker treats search text as literal text and skips symbolic links.
+
+For a documentation-only request to remove standalone version admonitions across all pages,
+the worker can remove empty notices for one specified version directly. It preserves fenced
+examples and ordinary version references. Notices with a body go through editorial drafting
+to preserve the guidance. The worker scans again before publishing and runs the usual Vale,
+strict build and link checks. The run summary records the affected pages and counts.
+
 Both drafting passes must account for each named file with an edit or a reason for leaving it unchanged. The worker verifies the supporting quote against the unchanged file. The worker allows up to ten replacements per named page and ten total on other pages. The detailed report lists unchanged files and missing or ambiguous paths. When the ticket includes test results, the draft must preserve the tested values and identify the version used for those tests.
 
 The worker edits existing Markdown pages under `docs/`. To request changes to the contributor guide, name `CONTRIBUTING.md` explicitly or link to the root file in this repository using a release tag, commit, or branch name without slashes. The worker reads the target release's copy and applies the same example and Vale checks as for other Markdown files. Otherwise, the guide remains read-only. The worker cannot create the guide, follow a symlink to it, or edit other root files in a documentation draft.
@@ -252,6 +263,10 @@ An accepted dispatch confirms request acceptance; inspect the GitHub run for the
 The workflow never merges documentation PRs or changes Jira status.
 
 ## Replay and recovery
+
+To replay a failed transition with corrected automation, dispatch the original `event_json`
+in `process` mode on `main`. Select `jira_read_only` to skip the Jira backlink and prevent
+Jira writes. The default transition flow still adds a backlink.
 
 Event checkpoints use the `automation/pcsm-event-state` branch and a hash of event ID and mode.
 Checkpoints contain outcome stages, run IDs, public PR or comment URLs, and Git object IDs for prepared stacks.

@@ -31,6 +31,7 @@ from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit, urlunspl
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from assessment import jira_text as jira_content, predict, scorecard
+from page_scan import cleanup_version, notice_changes, release_pages, scan_targets
 from quality import broken_rendered_links
 from versioned_docs import VersionedDocsError, selector_changes, selector_requested, WORKFLOW as VERSIONED_DOCS_WORKFLOW
 
@@ -701,9 +702,10 @@ def development_pull_request_numbers(key):
     return refs
 
 def jira(path, method='GET', body=None):
-    if (os.environ.get('PCSM_MODE') == 'regenerate' and method != 'GET'
+    read_only = os.environ.get('PCSM_MODE') == 'regenerate' or os.environ.get('PCSM_JIRA_READ_ONLY') == 'true'
+    if (read_only and method != 'GET'
             and (method, path) != ('POST', '/rest/api/3/search/jql')):
-        raise Blocked('Manual regeneration has read-only access to Jira.')
+        raise Blocked('This workflow run has read-only access to Jira.')
     auth = base64.b64encode((required('JIRA_EMAIL') + ':' + required('JIRA_API_TOKEN')).encode()).decode()
     jira_api = 'https://api.atlassian.com/ex/jira/07843b62-f0f6-4c9c-9c42-aaad27e6ff03'
     return api(jira_api + path, auth, method, body, basic=True,
@@ -1990,6 +1992,10 @@ def select_documentation(files, evidence, documents):
         return (-int(core_page), -int(explicit_path), -len(terms & title_terms), -len(terms & body_terms), path)
 
     requested, unavailable = jira_documentation_paths(files, evidence, documents)
+    matches = scan_targets(evidence['jira'], files)
+    if matches:
+        requested = sorted(matches.union(requested))
+        job_summary(f'Scanned {len(files)} release pages. Found {len(matches)} matching pages.')
     evidence['jira_documentation'] = requested
     evidence['unavailable_documentation'] = unavailable
     for path in requested:
@@ -3121,6 +3127,34 @@ def draft_version_selector(info, evidence, checkout, root):
     return proposal, changes
 
 
+def draft_notice_cleanup(checkout, root, files, ticket, version, plan):
+    """Apply a deterministic, deletion-only edit to empty notices across the release."""
+    changes, count = plan
+    if not changes:
+        raise Blocked('No matching standalone version notices in the release checkout.')
+    summary = f'Remove {count} standalone version notices for {version} from {len(changes)} pages.'
+    job_summary(f'Scanned {len(files)} Markdown pages. ' + summary + '\n\n' +
+                '\n'.join(f'- `{path}`' for path in sorted(changes)))
+    validate_examples(files, changes)
+    image = build_image(checkout, root)
+    build_docs(checkout, root / 'baseline', image)
+    validate_changed_markdown(checkout, changes)
+    result = release_pages(checkout)
+    if result != (files | changes) or notice_changes(result, version) != ({}, 0):
+        raise Blocked('Version notice cleanup left matches or changed unexpected pages.')
+    build_docs(checkout, root / 'site', image)
+    validate_rendered_links(root / 'baseline', root / 'site')
+    checks = (f'Scanned {len(files)} Markdown pages. Removed {count} empty notices. '
+              'Zero matching standalone notices remain. Strict builds passed. '
+              'No new blocking Vale errors or broken relative links or anchors.')
+    job_summary(checks)
+    headings = jira_heading_names(ticket.get('description'))
+    locator = 'Scope' if 'scope' in headings else 'Summary'
+    claim = {'source': ticket['url'], 'locator': locator, 'claim': summary}
+    return {'summary': summary, 'claims': [claim], 'requirements': [claim],
+            'clarifications': [], '_checks': checks}, changes
+
+
 def draft_and_build(info, evidence, root):
     checkout = root / 'docs'
     command(['git', 'clone', '--quiet', '--no-checkout', 'https://github.com/' + REPO + '.git', str(checkout)],
@@ -3128,7 +3162,13 @@ def draft_and_build(info, evidence, root):
     command(['git', 'checkout', '--detach', info['sha']], cwd=checkout, label='Git checkout')
     if evidence.get('documentation_only') and selector_requested(info['issue'], json.dumps(evidence['jira'].get('description'))):
         return draft_version_selector(info, evidence, checkout, root)
-    files = {str(p.relative_to(checkout)): p.read_text() for p in (checkout / 'docs').rglob('*.md') if not p.is_symlink()}
+    files = release_pages(checkout)
+    ticket = evidence['jira']
+    version = cleanup_version(ticket) if evidence.get('documentation_only') else None
+    if version:
+        plan = notice_changes(files, version)
+        if plan is not None:
+            return draft_notice_cleanup(checkout, root, files, ticket, version, plan)
     evidence = dict(evidence)
     implementation_docs, unavailable = collect_implementation_docs(evidence)
     source_revisions = quality_source_revisions(evidence, implementation_docs)
@@ -3216,6 +3256,8 @@ def draft_and_build(info, evidence, root):
     image = build_image(checkout, root)
     build_docs(checkout, root / 'baseline', image)
     validate_changed_markdown(checkout, changes)
+    if version and notice_changes(release_pages(checkout), version) != ({}, 0):
+        raise Blocked('The requested cleanup left version notices in the release checkout.')
     build_docs(checkout, root / 'site', image)
     validate_rendered_links(root / 'baseline', root / 'site')
     reviewed['_checks'] = ('Strict documentation builds passed. No new broken relative links or anchors. '
@@ -3606,6 +3648,9 @@ def publish_stack(info, state, event):
 def followups(info, pr, state, stage='backlink', title='Documentation draft PR'):
     if info.get('tested_version'):
         state.data['stages'][stage] = 'skipped (read-only regeneration)'
+        return
+    if os.environ.get('PCSM_JIRA_READ_ONLY') == 'true':
+        state.data['stages'][stage] = 'skipped (read-only Jira)'
         return
     links = jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink")
     if not any(link.get('object', {}).get('url') == pr['html_url'] for link in links):
