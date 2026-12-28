@@ -1,1 +1,1 @@
-{"digest": "34b7d019b7d507530d35446e928b18449ee841717b03b59a4429ce07360e4343", "lock": "automation/pcsm-lock-pcsm-523", "lock_sha": "327120950960a8c313dbcd49a8bed97cd0de08f5", "run_id": "52297835635", "stages": {}, "status": "running"}
+{"digest": "34b7d019b7d507530d35446e928b18449ee841717b03b59a4429ce07360e4343", "last_error": "No safe, useful documentation change could be drafted from verified evidence.", "lock": "automation/pcsm-lock-pcsm-523", "lock_sha": "327120950960a8c313dbcd49a8bed97cd0de08f5", "run_id": "52297835635", "stages": {}, "status": "retryable"}
