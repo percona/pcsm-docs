@@ -47,7 +47,6 @@ API_READ_RETRY_STATUSES = {408, 429, 500, 502, 503, 504}
 API_READ_MAX_RETRY_DELAY = 10
 AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
 SME_QUESTIONS_HEADING = '### Needs dev confirmation'
-LEGACY_SME_QUESTIONS_HEADING = '### Needs SME input before publication'
 IGNORE_EXISTING_PR_LABEL = 'pcsm-docs-ignore-existing'
 CREATE_RELEASE_BRANCH_LABEL = 'pcsm-docs-create-release-branch'
 WONTFIX_PR_LABEL = 'wontfix'
@@ -1048,12 +1047,7 @@ def notify(state, info, pr, outcome):
             + f"Target release and branch: `{info['release']}`.\n\n"
             + 'Draft review: human review is required; this automation does not process review feedback.\n\n'
             + 'Jira backlink: ' + state.data['stages'].get('backlink', 'not verified') + '.')
-    published_pr = gh('pulls/' + str(pr['number']))
-    headings = (published_pr.get('body') or '').splitlines()
-    question_heading = next((heading for heading in (SME_QUESTIONS_HEADING, LEGACY_SME_QUESTIONS_HEADING)
-                             if heading in headings), '')
-    if question_heading:
-        body += f'\n\nSee **{question_heading.removeprefix("### ")}** in the PR description.'
+    # Questions can be resolved after publication. Keep them in the editable PR description.
     if outcome == 'blocked':
         body += '\n\nExisting work is preserved. Inspect the workflow run before retrying.'
     if outcome == 'documentation PR already exists':
@@ -3395,6 +3389,14 @@ def quality_rows(items):
                      for item in items)
 
 
+def open_clarifications(proposal):
+    """Ignore explicit no-question placeholders without dropping substantive requests."""
+    placeholder = (r'none|n/?a|resolved|no (?:open |pending )?questions|'
+                   r'no (?:(?:dev|developer) )?(?:confirmation|clarification) (?:is )?(?:needed|required)')
+    return [q.strip() for q in proposal.get('clarifications', [])
+            if q.strip() and not re.fullmatch(placeholder, q.strip().rstrip('.'), re.I)]
+
+
 def draft_report(info, proposal, draft_sha):
     claims = quality_rows(proposal['claims'])
     marker = f"# Documentation evidence for `{draft_sha[:12]}`\n\n"
@@ -3431,7 +3433,7 @@ def draft_report(info, proposal, draft_sha):
     if not proposal.get('_estimate') and proposal.get('requirements'):
         body += ('\n\n| Requirement | Source | Locator |\n| --- | --- | --- |\n'
                  + quality_rows(proposal['requirements']))
-    clarifications = proposal.get('clarifications', [])
+    clarifications = open_clarifications(proposal)
     if clarifications:
         body += (f'\n\n{SME_QUESTIONS_HEADING}\n\n'
                  + '\n'.join('- ' + question.strip() for question in clarifications))
@@ -3478,7 +3480,7 @@ def draft_body(info, proposal, draft_sha):
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f'draft-{draft_sha[:12]}.md').write_text(report + '\n', encoding='utf-8')
 
-    questions = proposal.get('clarifications', [])
+    questions = open_clarifications(proposal)
     if questions:
         lines.extend(['', SME_QUESTIONS_HEADING, ''])
         lines.extend('- ' + compact_text(q, 180) for q in questions[:2])
