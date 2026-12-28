@@ -46,6 +46,7 @@ AUTOMATION_PR_MARKER = '<!-- pcsm-docs-automation:v1 -->'
 SME_QUESTIONS_HEADING = '### Needs dev confirmation'
 LEGACY_SME_QUESTIONS_HEADING = '### Needs SME input before publication'
 IGNORE_EXISTING_PR_LABEL = 'pcsm-docs-ignore-existing'
+CREATE_RELEASE_BRANCH_LABEL = 'pcsm-docs-create-release-branch'
 WONTFIX_PR_LABEL = 'wontfix'
 UPSTREAM_REFERENCE_PATHS = {
     'docs.percona.com': ('/',),
@@ -739,24 +740,41 @@ def paged_jira(path, key):
     raise Blocked('Could not read complete Jira evidence.')
 
 
-def fix_version_branch(versions):
-    """Use the exact Jira Fix version name as the existing documentation branch."""
+def fix_version_branch(versions, *, mode='require'):
+    """Resolve the exact release branch, with opt-in creation for new releases."""
     if not isinstance(versions, list) or len(versions) != 1:
         raise Blocked('Exactly one Fix version is required.')
     version = versions[0]
     release = version.get('name') if isinstance(version, dict) else None
     if not isinstance(release, str) or not re.fullmatch(r'[A-Za-z0-9._/-]+', release) or '..' in release:
         raise Blocked('Fix version must exactly name a valid nonempty documentation branch.')
+    endpoint = 'branches/' + quote(release, safe='')
     try:
-        base = gh('branches/' + quote(release, safe=''))['commit']['sha']
+        return release, release, gh(endpoint)['commit']['sha']
     except ApiError as exc:
-        if exc.status == 404:
-            raise Blocked('The branch named by Fix version was not found or is inaccessible; no branch is created.') from None
-        raise
-    return release, release, base
+        if exc.status != 404:
+            raise
+        if (mode not in {'plan', 'create'} or not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', release)
+                or version.get('released') is not False or version.get('archived')):
+            raise Blocked('The branch named by Fix version was not found or is inaccessible; no branch is created. '
+                          f'For a new release that should start from main, use the {CREATE_RELEASE_BRANCH_LABEL} Jira label.') from None
+
+    base = gh('branches/main')['commit']['sha']
+    if mode == 'plan':
+        job_summary(f'The processing job can create release branch `{release}` from `main`.')
+        return release, release, base
+    try:
+        gh('git/refs', 'POST', {'ref': 'refs/heads/' + release, 'sha': base})
+    except ApiError as exc:
+        # A concurrent event may have created the same release branch first.
+        if exc.status != 422:
+            raise
+    else:
+        job_summary(f'Created release branch `{release}` from `main`.')
+    return release, release, gh(endpoint)['commit']['sha']
 
 
-def verify(event):
+def verify(event, *, release_branch_mode='require'):
     validate_event(event)
     board_filter = required('PCSM_BOARD_FILTER_ID')
     if not board_filter.isdigit():
@@ -768,7 +786,7 @@ def verify(event):
     result = jira('/rest/api/3/search/jql', 'POST', {
         'jql': f'filter = {board_filter} AND key = {key}', 'maxResults': 2,
         'fields': ['summary', 'description', 'status', 'fixVersions', 'customfield_10000',
-                   'customfield_10066', 'issuetype', 'attachment']})
+                   'customfield_10066', 'issuetype', 'attachment', 'labels']})
     issues = result.get('issues', [])
     if len(issues) != 1 or issues[0]['key'] != key:
         raise Blocked('Ticket is not in the verified board filter.')
@@ -779,7 +797,6 @@ def verify(event):
         raise Blocked('Ticket is stale or Needs Doc is not Yes.')
     if fields.get('issuetype', {}).get('subtask') or fields.get('issuetype', {}).get('name', '').lower() in {'admin', 'administrative task'}:
         raise Blocked('Administrative work and subtasks require manual triage.')
-    release, branch, base = fix_version_branch(fields.get('fixVersions', []))
     histories = paged_jira(f'/rest/api/3/issue/{key}/changelog', 'values')
     transitions = [(h, item) for h in histories for item in h.get('items', []) if item.get('field') == 'status']
     if not transitions:
@@ -793,6 +810,8 @@ def verify(event):
         raise Blocked('Event does not match the latest Jira status transition.')
     if event['event_id'] != f"pcsm-{issue['id']}-{event['occurred_at_ms']}-{transition['to_id']}":
         raise Blocked('Event ID does not match the authoritative ticket and transition.')
+    mode = release_branch_mode if CREATE_RELEASE_BRANCH_LABEL in (fields.get('labels') or []) else 'require'
+    release, branch, base = fix_version_branch(fields.get('fixVersions', []), mode=mode)
     return {'issue': issue, 'release': release, 'base': branch, 'sha': base, 'history_id': history['id']}
 
 
@@ -3300,7 +3319,7 @@ def process(event):
         state.data['status'] = 'retryable'
     if state.data['status'] not in {'new', 'retryable', 'locking'}:
         raise Blocked('Previous attempt requires manual reconciliation. No automatic replay of uncertain writes.')
-    info = verify(event)
+    info = verify(event, release_branch_mode='create')
     phase = 'lock acquisition'
     lock_sha = acquire_ticket_lock(info, state, lock)
     state.data.update(status='running', run_id=os.environ.get('GITHUB_RUN_ID', 'local'),
@@ -3445,8 +3464,8 @@ if __name__ == '__main__':
         EVENT = json.loads(required('PCSM_EVENT_JSON'))
         mode = sys.argv[1]
         if mode == 'validate':
-            info = verify(EVENT)
-            print('Validated event, Jira history, board, Needs Doc, Fix version and documentation branch. No writes performed.')
+            verify(EVENT, release_branch_mode='plan')
+            print('Validated event, Jira history, board, Needs Doc, Fix version and release branch selection.')
         elif mode == 'process':
             result = process(EVENT)
             print(json.dumps({k: result[k] for k in ('status', 'pr_url', 'continuation_pr_url', 'stages') if k in result}))
