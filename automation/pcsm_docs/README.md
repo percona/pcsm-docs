@@ -212,7 +212,15 @@ Extract `site.tar` and serve the resulting directory. Check `versions.json`, swi
 
 #### Render checks in draft descriptions
 
-New drafts include a short summary of the documentation checks. Set the repository variable `PCSM_RENDER_STAGING_URL` to the separate PCSM staging site on Render, including `/percona-clustersync-for-mongodb/`. The **Check PCSM Render staging** workflow reads the deployed site. It never deploys it.
+New automation drafts queue **Check PCSM Render staging** with their PR number. To rerun a draft, select this workflow on `main`, enter the PR number, and optionally pin the full head SHA. The workflow builds the release series from the PR target and uses the highest earlier release branch for `latest`. The version label changes only in the preview worktree if the source metadata still refers to the previous release.
+
+Configure a separate Render static site for branch `staging/pcsm-draft-previews` with automatic deployments on commit, build command `true`, and output directory `public`. Set `PCSM_DRAFT_RENDER_URL` to its HTTPS origin. Each PR and commit gets a separate directory. The workflow waits for the deployed revision, compares pages and selector assets, and tests navigation in Chrome. Only then does it update the matching PR description. A changed head or a failed check prevents the update. This path has no production publishing step.
+
+For a pre-merge trial, a repository administrator can temporarily set `PCSM_PREVIEW_TRIAL_SHA` to the exact reviewed workflow commit. A manual run from that revision also requires the full draft SHA. Clear the variable after the trial.
+
+#### Shared snapshot checks
+
+Leave the PR number blank to verify an existing combined snapshot. Set `PCSM_RENDER_STAGING_URL` to the separate combined site on Render, including `/percona-clustersync-for-mongodb/`.
 
 The snapshot on `staging/pcsm-version-preview` must record the two source series in its commit message, older first. Use full commit hashes in place of the placeholders. For a combined preview, join the release hashes with ` and `.
 
@@ -221,7 +229,7 @@ The snapshot on `staging/pcsm-version-preview` must record the two source series
 1.3 sources <first-draft-sha> and <second-draft-sha>
 ```
 
-The documentation workflow checks new drafts, and the versioned preview workflow checks its pinned sources. If staging updates later, send a `pcsm-render-staging-ready` repository dispatch after deployment or run **Check PCSM Render staging** on `main`. The standalone check expects `latest` to point to the previous series.
+The versioned preview workflow checks its pinned sources. If staging updates later, send a `pcsm-render-staging-ready` repository dispatch after deployment or run **Check PCSM Render staging** on `main`. The standalone check expects `latest` to point to the previous series.
 
 The check compares page content, selector files, sitemaps and version metadata against the snapshot, then runs Chrome on Render. Only successful checks on `main` can add links and results to matching open automation PRs. Review branches show the proposed results in the run summary. A different head, a failed check or a hand-written Render section leaves the description alone.
 

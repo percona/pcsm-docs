@@ -46,11 +46,16 @@ def page_content(data):
     return main[0]
 
 
-def compare_snapshot(base, revision, slots):
-    paths = git(Path.cwd(), 'ls-tree', '-r', '--name-only', revision, '--', *slots).splitlines()
-    pages = [p for p in paths if p.endswith('.html')]
+def compare_snapshot(base, revision, slots, *, complete=False):
+    # The isolated tree already contains the exact HTML served by Render, including
+    # the materialized latest alias, legacy redirects, assets and metadata.
+    scope = [] if complete else list(slots)
+    paths = git(Path.cwd(), 'ls-tree', '-r', '--name-only', revision, '--', *scope).splitlines()
+    pages = [p for p in paths if p.endswith('.html') and p.split('/')[0] in slots]
     assets = [f'{slot}/{asset}' for slot in slots for asset in
               ('index.html', 'js/version-selector.js', 'css/version-selector.css', 'sitemap.xml')]
+    if complete:
+        assets.extend(['latest/index.html', 'revision.json', 'versions.json', 'index.html'])
     if not set(assets).issubset(paths):
         raise ValueError('Incomplete staging snapshot.')
 
@@ -59,19 +64,21 @@ def compare_snapshot(base, revision, slots):
             raise ValueError('Unexpected staging path.')
         expected = subprocess.check_output(['git', 'show', f'{revision}:{path}'])
         with build_opener(NoRedirect).open(base + path, timeout=30) as response:
-            actual = response.read(8 * 1024 * 1024)
-        if path.endswith('.html'):
+            actual = response.read(len(expected) + 1 if complete else 8 * 1024 * 1024)
+        if not complete and path.endswith('.html'):
             expected, actual = page_content(expected), page_content(actual)
         if expected != actual:
             raise ValueError(f'Render differs from the staging snapshot at {path}.')
 
-    with ThreadPoolExecutor(max_workers=5) as pool:
-        list(pool.map(compare, sorted(set(pages + assets + ['versions.json']))))
+    checked = paths if complete else sorted(set(pages + assets + ['versions.json']))
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        list(pool.map(compare, checked))
+    print(f'Compared {len(checked)} deployed files, including {len(pages)} versioned HTML pages.')
     return len(pages)
 
 
-def result(slots, latest, count, fallback):
-    base = staging_url()
+def result(slots, latest, count, fallback, *, base=None):
+    base = base or staging_url()
     links = ' · '.join(f'[PCSM {slot[:-2]}]({base}{slot}/)' for slot in slots)
     current = list(slots)[0 if latest == 'previous' else 1][:-2]
     checks = 'the active check mark, switching both ways and bookmarks'
