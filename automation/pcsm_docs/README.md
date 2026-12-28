@@ -119,11 +119,11 @@ The worker uses that exact name as the target documentation branch for every rel
 No release number or release-to-branch mapping belongs in workflow configuration.
 
 The branch owner prepares the matching branch and verifies its release content and metadata before processing.
-The worker checks branch existence and uses the returned commit for drafts and builds. That branch also supplies the versioned `.vale.ini`, Vale styles, and contribution guidance used for the change.
-The worker does not create release branches or fall back to `main`.
+If a new release should start from `main`, add the `pcsm-docs-create-release-branch` Jira label before moving the ticket to **In QA** or **In Doc**. Use an unreleased, active Fix version in `major.minor.patch` format, such as `1.3.0`. If the exact branch is missing, validation checks that `main` is available. The processing job creates the release branch from `main` and verifies it before drafting. If the branch already exists, the worker uses its current commit.
+The worker uses the target branch's returned commit for drafts and builds. That branch supplies the versioned `.vale.ini`, Vale styles, and contribution guidance used for the change.
 
 Missing or multiple Fix versions stop validation.
-A missing or inaccessible matching branch also stops validation.
+A missing or inaccessible matching branch stops validation for tickets outside the branch creation path.
 Before publication and PR follow-ups, the worker rechecks eligibility, Fix version, target branch, and commit.
 Any change stops the attempt.
 

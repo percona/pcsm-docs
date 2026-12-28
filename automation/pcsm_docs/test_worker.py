@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 from urllib.error import HTTPError, URLError
 
 import worker as w
@@ -222,6 +222,47 @@ class Guards(unittest.TestCase):
             with self.assertRaisesRegex(w.Blocked, 'no branch is created'):
                 w.fix_version_branch([{'name': '1.2.0'}])
             github.assert_called_once_with('branches/1.2.0')
+
+    def test_release_branch_bootstrap_requires_label_and_current_event(self):
+        issue, history = self.verification_fixture(event())
+        issue['fields']['fixVersions'] = [{'name': '1.3.0', 'released': False}]
+        with patch.dict(os.environ, {'PCSM_BOARD_FILTER_ID': '13034'}), \
+                patch.object(w, 'jira', side_effect=[{'filter': {'id': 13034}}, {'issues': [issue]}] * 3), \
+                patch.object(w, 'gh', side_effect=[w.ApiError(404), w.ApiError(404), {'commit': {'sha': 'main'}}]) as github, \
+                patch.object(w, 'paged_jira', return_value=[history]):
+            with self.assertRaisesRegex(w.Blocked, 'no branch is created'):
+                w.verify(event(), release_branch_mode='create')
+            issue['fields']['labels'] = [w.CREATE_RELEASE_BRANCH_LABEL]
+            with patch.object(w, 'job_summary'):
+                self.assertEqual(w.verify(event(), release_branch_mode='plan')['base'], '1.3.0')
+            self.assertEqual(github.call_args_list, [call('branches/1.3.0'), call('branches/1.3.0'), call('branches/main')])
+            history['items'][0]['from'] = '999'
+            github.reset_mock()
+            with self.assertRaisesRegex(w.Blocked, 'latest Jira status transition'):
+                w.verify(event(), release_branch_mode='create')
+            github.assert_not_called()
+
+    def test_release_branch_bootstrap_creates_once_and_reads_back_target(self):
+        versions = [{'name': '1.3.0', 'released': False}]
+        for write_result, target in [({}, 'main'), (w.ApiError(422), 'concurrent')]:
+            with self.subTest(target=target), patch.object(w, 'job_summary'), \
+                    patch.object(w, 'gh', side_effect=[w.ApiError(404), {'commit': {'sha': 'main'}},
+                                                       write_result, {'commit': {'sha': target}}]) as github:
+                self.assertEqual(w.fix_version_branch(versions, mode='create'), ('1.3.0', '1.3.0', target))
+                self.assertEqual(github.call_args_list, [call('branches/1.3.0'), call('branches/main'),
+                    call('git/refs', 'POST', {'ref': 'refs/heads/1.3.0', 'sha': 'main'}), call('branches/1.3.0')])
+        with patch.object(w, 'gh', return_value={'commit': {'sha': 'existing'}}) as github:
+            self.assertEqual(w.fix_version_branch(versions, mode='create'), ('1.3.0', '1.3.0', 'existing'))
+            github.assert_called_once_with('branches/1.3.0')
+
+    def test_release_branch_bootstrap_excludes_released_and_non_version_branches(self):
+        for version in [{'name': '1.2.0', 'released': True}, {'name': '1.2.0'},
+                        {'name': '1.2.0', 'released': False, 'archived': True},
+                        {'name': 'release/1.3.0', 'released': False}]:
+            with self.subTest(version=version), patch.object(w, 'gh', side_effect=w.ApiError(404)) as github:
+                with self.assertRaises(w.Blocked):
+                    w.fix_version_branch([version], mode='create')
+                github.assert_called_once_with('branches/' + w.quote(version['name'], safe=''))
 
     def test_changed_fix_version_blocks_publication(self):
         info = {'release': '1.2.0', 'base': '1.2.0', 'sha': 'same'}
