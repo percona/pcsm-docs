@@ -32,7 +32,7 @@ class JiraFiles(unittest.TestCase):
             evidence = w.collect_sources(info)
         self.assertNotIn('page0.md', str(evidence['jira']))
         proposal = self.proposal(paths)
-        proposal['unchanged_pages'] = [{'path': 'CONTRIBUTING.md', 'reason': 'Read-only build guidance.',
+        proposal['unchanged_pages'] = [{'path': 'CONTRIBUTING.md', 'reason': 'Build instructions are current.',
                                         'quote': 'Build guide.'}]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -53,7 +53,59 @@ class JiraFiles(unittest.TestCase):
                 self.assertEqual(set(payload['documentation']), set(paths) | {'CONTRIBUTING.md'})
                 for path in paths:
                     self.assertEqual(payload['documentation'][path], (checkout / path).read_text())
-            self.assertIn('Read-only build guidance.', w.draft_body(info, reviewed, 'a' * 40))
+            self.assertIn('Build instructions are current.', w.draft_body(info, reviewed, 'a' * 40))
+
+    def test_named_guide_can_be_the_only_edit_in_both_passes(self):
+        guide = 'CONTRIBUTING.md'
+        ticket = {'summary': '[Doc] Update build steps', 'description': self.repo + guide + '#L10',
+                  'url': self.source}
+        info = {'issue': {'key': 'PCSM-123', 'fields': ticket}, 'release': '1.2.0',
+                'base': 'main', 'sha': 'base'}
+        evidence = {'jira': ticket, 'documentation_only': True, 'implementation_prs': []}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = root / 'docs'
+            (checkout / 'docs').mkdir(parents=True)
+            (checkout / guide).write_text('Original.')
+            with patch.object(w, 'command'), patch.object(w, 'build_image'), patch.object(w, 'build_docs'), \
+                    patch.object(w, 'estimate_draft'), patch.object(w, 'vale_alerts', return_value=[]) as vale, \
+                    patch.object(w, 'model_response', return_value=self.proposal([guide])) as model:
+                _, changes = w.draft_and_build(info, evidence, root)
+                self.assertEqual(changes, {guide: 'Updated.'})
+                self.assertEqual((checkout / guide).read_text(), 'Updated.')
+                self.assertEqual(model.call_count, 2)
+                for call in model.call_args_list:
+                    payload = call.args[0].get('sources', call.args[0])
+                    self.assertEqual(payload['jira_documentation'], [guide])
+                    self.assertEqual(payload['documentation'][guide], 'Original.')
+                self.assertEqual([call.args[1] for call in vale.call_args_list], [[guide], [guide]])
+
+                (checkout / guide).unlink()
+                outside = root / 'outside.md'
+                outside.write_text('Original.')
+                (checkout / guide).symlink_to(outside)
+                with self.assertRaisesRegex(w.Blocked, 'forbidden'):
+                    w.draft_and_build(info, evidence, root)
+                self.assertEqual(outside.read_text(), 'Original.')
+
+    def test_guide_must_be_named_explicitly(self):
+        guide = 'CONTRIBUTING.md'
+        context = {guide: 'Original.'}
+        for ref in ('CONTRIBUTING.html', '../' + guide, 'other/' + guide, self.repo + 'sub/' + guide,
+                    'https://github.com/another/repo/blob/main/' + guide):
+            with self.subTest(ref=ref):
+                requested, _ = w.jira_documentation_paths({}, {'jira': {'description': ref}}, context)
+                self.assertNotIn(guide, requested)
+        requested, _ = w.jira_documentation_paths({}, {'jira': {'description': guide}}, context)
+        self.assertEqual(requested, [guide])
+        with self.assertRaisesRegex(w.Blocked, 'forbidden'):
+            w.apply_edits(context, self.proposal([guide]), {self.source})
+        with self.assertRaisesRegex(w.Blocked, 'forbidden'):
+            w.apply_edits({}, self.proposal([guide]), {self.source}, requested)
+        draft = self.proposal([guide])
+        draft['edits'][0]['new'] = '```sh\ngit checkout -b <branch>\n```'
+        with self.assertRaisesRegex(w.Blocked, 'Shell syntax'):
+            w.apply_edits(context, draft, {self.source}, requested)
 
     def test_relative_paths_comments_manual_links_and_deduplication(self):
         files = {'docs/a.md': 'A', 'docs/install/b.md': 'B', 'docs/c.md': 'C', 'docs/d.md': 'D'}
@@ -96,9 +148,9 @@ class JiraFiles(unittest.TestCase):
         files = {f'docs/p{i}.md': 'Original.' for i in range(11)}
         with self.assertRaisesRegex(w.Blocked, 'ten'):
             w.apply_edits(files, self.proposal(files), {self.source})
-        with self.assertRaisesRegex(w.Blocked, 'forbidden'):
-            w.apply_edits({'CONTRIBUTING.md': 'Original.'}, self.proposal(['CONTRIBUTING.md']),
-                          {self.source}, ['CONTRIBUTING.md'])
+        for path in ('README.md', 'other/CONTRIBUTING.md', 'docs/../CONTRIBUTING.md', '.github/guide.md'):
+            with self.subTest(path=path), self.assertRaisesRegex(w.Blocked, 'forbidden'):
+                w.apply_edits({path: 'Original.'}, self.proposal([path]), {self.source}, [path])
 
     def test_hard_budget_reports_mandatory_files_instead_of_dropping_them(self):
         with patch.object(w, 'MAX_MODEL_INPUT_CHARS', 100):

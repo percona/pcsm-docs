@@ -117,7 +117,9 @@ entry with its path, a short exact quote from the supplied file and a specific o
 Return an empty list if none remain.
 Do not list edited files or unavailable_documentation in unchanged_pages. Ask about missing
 technical evidence only when the supplied text and sources cannot resolve the question.
-This initial worker supports edits to existing docs/*.md files only. If a new page or navigation
+Edit existing Markdown files under docs/. You may also edit the existing root CONTRIBUTING.md
+when jira_documentation lists that exact path and the ticket calls for changes there. Otherwise
+use it only as guidance. All other files outside docs/ are read-only. If a new page or navigation
 change is needed, return a blocker explaining the required placement for human follow-up.
 Provide exact, unique text replacements. Do not replace an entire page unnecessarily.
 Follow applicable AGENTS.md instructions and the supplied repository contribution guide from the docs branch.
