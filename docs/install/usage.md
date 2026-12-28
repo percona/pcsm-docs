@@ -44,8 +44,6 @@ Then it uses [change streams :octicons-link-external-16:](https://www.mongodb.co
 
 ### Choose a collision resolution
 
-!!! admonition "Version added: 1.2.0"
-
 A namespace collision happens when a run is about to write to a target database or collection that already exists and that the run didn't create. Choose whether the run should fail on a collision or drop the existing database or collection and continue.
 
 Earlier versions dropped and recreated the selected target collections during the initial clone. Starting with version 1.2.0, the default `failDbs` resolution stops the run before the clone copies any data if an occupied target database would cause a collision. To restore the earlier overwrite behavior, start the run with `--ns-collision-resolution=dropColls`.
@@ -267,8 +265,6 @@ $ curl -X POST http://localhost:2242/start \
     -H "Content-Type: application/json" \
     --data '{"pauseOnInitialSync": true}'
 ```
-
-!!! admonition "Version added: 1.2.0"
 
 If {{pcsm.short}} restarts or fails over after the initial clone completes but before the automatic pause takes effect, it keeps the pending pause. If recovery finds an interrupted initial clone, the run stops in the `failed` state and you need to start a new one. Set `pauseOnInitialSync` again in that `/start` request. The interrupted clone leaves partial data on the target, and the new run fails if a target database it clones into already exists. Drop those databases first, or start the run with a namespace collision resolution that drops them. See [Failover during the initial clone](../high-availability.md#failover-during-the-initial-clone).
 

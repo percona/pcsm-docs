@@ -1,7 +1,5 @@
 # Namespace mapping
 
-!!! admonition "Version added: 1.2.0"
-
 By default, {{pcsm.short}} writes each source database to a database with the same name on the target. With namespace mapping, you can replicate a source database under a different name. This helps in a partial migration where the target already uses the source's database names.
 
 The mapping works at the database level. Collection names stay the same, and any database you don't map keeps its name.

@@ -26,8 +26,6 @@ Use only the version combinations listed as supported in the table above. Unsupp
 
 ## Feature compatibility version (FCV)
 
-!!! admonition "Version added: 1.2.0"
-
 PCSM checks the FCV of both clusters when each PCSM process starts. To check FCV on a self-managed deployment:
 
 - **Replica set:** Connect to the primary and run `db.adminCommand({ getParameter: 1, featureCompatibilityVersion: 1 })`.

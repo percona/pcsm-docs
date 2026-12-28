@@ -37,8 +37,6 @@ You need to create users in both source and target clusters. You will use these 
 
 ## Grant the `dropDatabase` privilege
 
-!!! admonition "Version added: 1.2.0"
-
 With the `failDbs` (default) and `dropDbs` [collision resolutions](usage.md#choose-a-collision-resolution), {{pcsm.short}} sends [`dropDatabase` :octicons-link-external-16:](https://www.mongodb.com/docs/manual/reference/command/dropDatabase/){:target="_blank"} commands to the target. Both do so when a database is dropped on the source, and `dropDbs` also does so to remove an occupied target database.
 
 For collision checks and database drops, the target user needs these MongoDB actions:
@@ -65,8 +63,6 @@ The empty `db` value grants the action on all application databases. This also c
     {{pcsm.short}} doesn't check for this privilege at start. Without it, the run fails with `Unauthorized` when it sends its first `dropDatabase`, which can be long after the start. See [Recover from a namespace collision](../troubleshooting.md#recover-from-a-namespace-collision) for the fix.
 
 ## Privileges for Feature Compatibility Version (FCV) validation
-
-!!! admonition "Version added: 1.2.0"
 
 PCSM reads the FCV of the source and target clusters when it starts. The roles in the examples above already allow this. If you use custom roles, grant the following:
 
