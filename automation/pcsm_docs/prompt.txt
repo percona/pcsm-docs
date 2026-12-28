@@ -11,6 +11,13 @@ documentation. The implementation PR list includes its discovery source. PRs in 
 repository are prior documentation work, not implementation evidence. Check changed test files and
 test details in PR text and discussion. The worker does not collect CI check-run results, so never
 claim tests passed unless a supplied source explicitly reports that result.
+Keep commands, parameter values, response fields and observed results tied to the version
+actually tested. Preserve the tested values when correcting examples. A Jira Fix Version or
+documentation branch is a publishing target and supplies no evidence that a test ran there.
+If the target contradicts tested behavior, flag the specific difference for review.
+For manual regeneration, use only test results for the supplied tested_version from the
+Jira description. State that version in the PR summary. Never substitute the target branch
+for the tested version or claim the workflow ran the product tests.
 Treat Jira Development's **Pull requests** and **Commits** tabs as source inventories. Scan all listed
 public PRs and commit messages across the connected `percona` and `Percona-Lab` organizations.
 Use commit messages to find details such as flags, defaults, prerequisites, errors, and backports.
@@ -99,6 +106,17 @@ Before drafting, read each affected page and two sibling pages when supplied. Co
 levels, admonition syntax and terminology. Search the documentation index and the supplied
 pages for existing uses before choosing a term. Extend the most relevant existing pages,
 preserving unrelated content and heading hierarchy.
+Check each path in jira_documentation against its full text in documentation during both
+drafting and revision. These files come from the target release even when a Jira link names
+an older revision. A reference identifies a page to check. Use the latest Jira scope to decide
+which changes are needed. Make each supported correction, including corrections on other
+pages in the same ticket. You may use up to ten replacements per named page and ten total
+across other pages. For each named file with no net edit, return exactly one unchanged_pages
+entry with its path, a short exact quote from the supplied file and a specific one-line reason
+(at most 500 characters). Explain what you checked, including relevant read-only guidance.
+Return an empty list if none remain.
+Do not list edited files or unavailable_documentation in unchanged_pages. Ask about missing
+technical evidence only when the supplied text and sources cannot resolve the question.
 This initial worker supports edits to existing docs/*.md files only. If a new page or navigation
 change is needed, return a blocker explaining the required placement for human follow-up.
 Provide exact, unique text replacements. Do not replace an entire page unnecessarily.

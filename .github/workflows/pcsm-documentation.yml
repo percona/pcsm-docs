@@ -15,12 +15,21 @@ on:
         default: '{}'
         type: string
       mode:
-        description: Validate Jira or process a documentation event
+        description: Choose regenerate to create a separate draft from existing Jira test results
         type: choice
         default: validate
         options:
           - validate
           - process
+          - regenerate
+      issue_key:
+        description: Jira key for regenerate (for example, PCSM-522)
+        type: string
+        required: false
+      tested_version:
+        description: PCSM version tested in Jira for regenerate (for example, 1.2.0)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -44,6 +53,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      issue_key: ${{ steps.verify.outputs.issue_key }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,8 +64,12 @@ jobs:
           python-version: '3.12'
       - name: Test event and publication guards
         run: python -m unittest discover -s automation/pcsm_docs -p 'test_*.py'
-      - name: Verify event against Jira and the release branch
+      - name: Verify request against Jira and the release branch
+        id: verify
         env:
+          PCSM_MODE: ${{ inputs.mode }}
+          PCSM_ISSUE_KEY: ${{ inputs.issue_key }}
+          PCSM_TESTED_VERSION: ${{ inputs.tested_version }}
           PCSM_EVENT_JSON: ${{ inputs.event_json }}
           JIRA_EMAIL: ${{ secrets.PCSM_JIRA_EMAIL }}
           JIRA_API_TOKEN: ${{ secrets.PCSM_JIRA_API_TOKEN }}
@@ -64,11 +79,11 @@ jobs:
 
   process:
     needs: validate
-    if: inputs.mode == 'process'
+    if: inputs.mode == 'process' || inputs.mode == 'regenerate'
     # One writer per ticket, including replay cleanup.
     # Ref reads and deletes are separate API calls, so they need this serialization.
     concurrency:
-      group: pcsm-documentation-${{ fromJSON(inputs.event_json).issue_key }}
+      group: pcsm-documentation-${{ needs.validate.outputs.issue_key }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -107,6 +122,8 @@ jobs:
         id: publish
         env:
           PCSM_EVENT_JSON: ${{ inputs.event_json }}
+          PCSM_ISSUE_KEY: ${{ inputs.issue_key }}
+          PCSM_TESTED_VERSION: ${{ inputs.tested_version }}
           PCSM_DOCS_ENABLED: ${{ vars.PCSM_DOCS_ENABLED }}
           PCSM_MODE: ${{ inputs.mode }}
           PCSM_BOARD_FILTER_ID: ${{ vars.PCSM_BOARD_FILTER_ID }}

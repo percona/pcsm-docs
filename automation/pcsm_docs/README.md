@@ -3,6 +3,28 @@
 This workflow runs on GitHub-hosted runners with the Jira, GitHub, and OpenAI Responses APIs.
 Configure a model supported by the OpenAI Responses API.
 
+## Regenerate a draft from existing test results
+
+Use this option to create a separate draft for a ticket already in **In QA** or **In Doc**.
+The ticket must be on board 141 with **Needs Doc** set to **Yes** and one Fix version
+that names an existing documentation branch. The Jira description must identify the
+tested version, for example `PCSM v1.2.0`, and include the results to use.
+
+1. Open [PCSM documentation event](https://github.com/percona/pcsm-docs/actions/workflows/pcsm-documentation.yml) and select **Run workflow**.
+2. Choose `main` and leave `event_json` at `{}`.
+3. Set `mode` to `regenerate`, enter the Jira key in `issue_key`, and enter the tested PCSM version
+   in `tested_version` (for example, `1.2.0`).
+4. Select **Run workflow**. Open the run summary for the new draft link or any validation errors.
+
+The tested version identifies the recorded results. The Fix version determines the PR base.
+The worker reads Jira and the release files, runs documentation checks and opens a new draft
+on its own branch. It does not run product tests, modify existing PRs, create release branches,
+or write to Jira. Review comments and checks apply to the new draft only.
+
+Each new dispatch requests a separate draft. **Re-run jobs** on a completed run reuses its
+checkpoint and does not generate another draft. The normal Jira transition workflow still
+checks for existing PRs.
+
 ## Event flow
 
 Jira Automation dispatches a workflow when a ticket enters an eligible status.
@@ -18,6 +40,11 @@ Every generated documentation PR title starts with `[Automation] [Doc]`.
 If there is no implementation PR, the worker processes the ticket only when its summary starts with `[Doc]` (case-insensitive).
 That marker opts into an editorial-only path, which preserves technical meaning and blocks requests that require unsupported behavior claims.
 The model receives the ticket summary, full description, relevant Jira comments with their IDs, authors, and timestamps, every resolved implementation PR, and target-branch documentation. It considers comments that clarify scope or behavior and ignores unrelated status chatter. Explicit upstream links in Jira and human PR discussion are fetched only from approved official documentation hosts and paths. The worker uses no credentials for upstream requests, follows no redirects, and enforces per-page, total-size, and batch-time limits. PCSM manual links use the selected release checkout. Unsupported or unavailable links appear as unavailable references for human clarification when relevant. PR file patches do not contribute upstream links.
+
+The worker checks Markdown paths, unique page names, PCSM manual links and PCSM docs GitHub file links in the Jira summary, description and comments. It reads the files from the selected release checkout. A link to an earlier revision identifies the file without changing the release under review. Named files take priority over optional background pages and can exceed the usual 80,000-character selection budget. If the required files exceed the draft input allowance, the run reports the paths and stops before publication.
+
+Both drafting passes must account for each named file with an edit or a reason for leaving it unchanged. The worker verifies the supporting quote against the unchanged file. The worker allows up to ten replacements per named page and ten total on other pages. Only existing Markdown pages under `docs/` are editable. The PR description reports unchanged files, including read-only guidance such as `CONTRIBUTING.md`, and missing or ambiguous paths. When the ticket includes test results, the draft must preserve the tested values and identify the version used for those tests.
+
 If an implementation PR changes during drafting, the worker refreshes the evidence and regenerates the draft up to two times. For stably merged PRs, a changed target-branch SHA alone does not count as an implementation update. If the source keeps changing, the worker creates a best-effort draft from the latest complete evidence and adds a clear human-review question instead of blocking PR creation.
 For implementation PRs, bot-authored comments and reviews are excluded because they can be stale or speculative; human-authored discussion and reviews remain available.
 This lets it compare user-facing intent and acceptance criteria with the implementation and cite the ticket.

@@ -1029,8 +1029,10 @@ class Recovery(unittest.TestCase):
 
     def test_workflow_serializes_processing_and_cleanup_across_modes(self):
         workflow = Path(__file__).parents[2] / '.github/workflows/pcsm-documentation.yml'
-        process = workflow.read_text().split('\n  process:', 1)[1]
-        self.assertIn('group: pcsm-documentation-${{ fromJSON(inputs.event_json).issue_key }}', process)
+        validation, process = workflow.read_text().split('\n  process:', 1)
+        self.assertIn('issue_key: ${{ steps.verify.outputs.issue_key }}', validation)
+        self.assertIn("inputs.mode == 'process' || inputs.mode == 'regenerate'", process)
+        self.assertIn('group: pcsm-documentation-${{ needs.validate.outputs.issue_key }}', process)
         self.assertIn('cancel-in-progress: false', process)
 
 

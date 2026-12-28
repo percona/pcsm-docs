@@ -30,7 +30,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from assessment import predict, scorecard
+from assessment import jira_text as jira_content, predict, scorecard
 from quality import broken_rendered_links
 from versioned_docs import VersionedDocsError, selector_changes, selector_requested, WORKFLOW as VERSIONED_DOCS_WORKFLOW
 
@@ -701,6 +701,9 @@ def development_pull_request_numbers(key):
     return refs
 
 def jira(path, method='GET', body=None):
+    if (os.environ.get('PCSM_MODE') == 'regenerate' and method != 'GET'
+            and (method, path) != ('POST', '/rest/api/3/search/jql')):
+        raise Blocked('Manual regeneration has read-only access to Jira.')
     auth = base64.b64encode((required('JIRA_EMAIL') + ':' + required('JIRA_API_TOKEN')).encode()).decode()
     jira_api = 'https://api.atlassian.com/ex/jira/07843b62-f0f6-4c9c-9c42-aaad27e6ff03'
     return api(jira_api + path, auth, method, body, basic=True,
@@ -709,6 +712,34 @@ def jira(path, method='GET', body=None):
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def regeneration_request():
+    """Derive the identity from the trusted dispatch, never a Jira event body."""
+    if (os.environ.get('PCSM_MODE') != 'regenerate' or os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+            or os.environ.get('GITHUB_REPOSITORY') != REPO or os.environ.get('GITHUB_REF') != 'refs/heads/main'):
+        raise Blocked('Regeneration requires a manual dispatch on the documentation repository main branch.')
+    if os.environ.get('PCSM_EVENT_JSON', '').strip() not in ('', '{}'):
+        raise Blocked('Leave event_json empty or {} for manual regeneration.')
+    key = required('PCSM_ISSUE_KEY').strip().upper()
+    version = required('PCSM_TESTED_VERSION').strip()
+    run = required('GITHUB_RUN_ID')
+    if not re.fullmatch(r'PCSM-[1-9][0-9]*', key) or not re.fullmatch(r'[1-9][0-9]*', run):
+        raise Blocked('Regeneration requires a PCSM ticket key and a valid workflow run ID.')
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+        raise Blocked('Enter the tested PCSM version in major.minor.patch format.')
+    # A new dispatch gets a new branch. Re-running the same Actions run keeps its checkpoint.
+    return {'event_type': 'manual.regenerate', 'event_id': f'regenerate-{key}-{run}',
+            'issue_key': key, 'tested_version': version}
+
+
+def validate_request(event):
+    if os.environ.get('PCSM_MODE') == 'regenerate':
+        if event != regeneration_request():
+            raise Blocked('Manual request does not match the workflow dispatch.')
+        return True
+    validate_event(event)
+    return False
 
 
 def validate_event(event):
@@ -781,7 +812,7 @@ def fix_version_branch(versions, *, mode='require'):
 
 
 def verify(event, *, release_branch_mode='require'):
-    validate_event(event)
+    manual = validate_request(event)
     board_filter = required('PCSM_BOARD_FILTER_ID')
     if not board_filter.isdigit():
         raise Blocked('Board filter must be the admin-confirmed numeric ID.')
@@ -799,10 +830,20 @@ def verify(event, *, release_branch_mode='require'):
     issue = issues[0]
     fields = issue['fields']
     needs_doc = fields.get('customfield_10066') or {}
-    if needs_doc.get('value') != 'Yes' or fields['status']['id'] != event['transition']['to_id']:
+    status = fields['status']['id']
+    if needs_doc.get('value') != 'Yes' or status not in TARGETS or (not manual and status != event['transition']['to_id']):
         raise Blocked('Ticket is stale or Needs Doc is not Yes.')
     if fields.get('issuetype', {}).get('subtask') or fields.get('issuetype', {}).get('name', '').lower() in {'admin', 'administrative task'}:
         raise Blocked('Administrative work and subtasks require manual triage.')
+    if manual:
+        version = event['tested_version']
+        description = ' '.join(jira_content(fields.get('description')))
+        if not re.search(r'\bPCSM\s+v?' + re.escape(version) + r'(?![\w-]|\.\d)', description, re.I):
+            raise Blocked('The Jira description must identify the tested PCSM version, for example PCSM v1.2.0.')
+        release, branch, base = fix_version_branch(fields.get('fixVersions', []))
+        snapshot = digest([issue['id'], status, fields.get('summary'), fields.get('description')])
+        return {'issue': issue, 'release': release, 'base': branch, 'sha': base,
+                'tested_version': version, 'ticket_snapshot': snapshot}
     histories = paged_jira(f'/rest/api/3/issue/{key}/changelog', 'values')
     transitions = [(h, item) for h in histories for item in h.get('items', []) if item.get('field') == 'status']
     if not transitions:
@@ -842,6 +883,10 @@ def documentation_branch(info, event):
 
 def existing_pr(info):
     """Return the newest unmerged documentation PR; merged PRs do not block a new one."""
+    if info.get('tested_version'):
+        # A verified manual run has its own event-specific branch. Never reuse or
+        # send follow-ups to a previous draft, including at the publication recheck.
+        return None
     key = info['issue']['key']
     matches = []
     for pr in gh_pages('pulls?state=all'):
@@ -1528,10 +1573,14 @@ def collect_sources(info, tolerate_source_changes=False):
     source_issue['_source_comments'] = comments
     source_issue['_source_remotelinks'] = links
     external_references = collect_upstream_references(source_issue, prs)
+    # Jira link marks can carry the only copy of a path. Retain local path hints,
+    # never the URL or its revision, before sanitizing unverified GitHub links.
+    doc_links = jira_documentation_links([ticket, links])
     ticket = sanitize_unverified_github_links(ticket)
     prs = sanitize_unverified_github_links(prs)
     development_commits_evidence = sanitize_unverified_github_links(development_commits_evidence)
     return {'issue_key': key, 'jira': ticket,
+            'jira_documentation_links': doc_links,
             'documentation_only': documentation_only and not prs,
             'implementation_pr_urls': [p['pr']['html_url'] for p in prs],
             'implementation_prs': prs,
@@ -1569,12 +1618,16 @@ SOURCED_ITEMS = {'type': 'array', 'items': {'type': 'object', 'additionalPropert
     'required': ['claim', 'source', 'locator'],
     'properties': {k: {'type': 'string'} for k in ('claim', 'source', 'locator')}}}
 SCHEMA = {'type': 'object', 'additionalProperties': False,
-          'required': ['blocker', 'summary', 'edits', 'claims', 'requirements', 'clarifications', 'related_pages'],
+          'required': ['blocker', 'summary', 'edits', 'claims', 'requirements', 'clarifications',
+                       'related_pages', 'unchanged_pages'],
           'properties': {
               'blocker': {'type': 'string'}, 'summary': {'type': 'string'},
               'clarifications': {'type': 'array', 'items': {'type': 'string'}},
               'related_pages': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
                   'required': ['path', 'reason'], 'properties': {k: {'type': 'string'} for k in ['path', 'reason']}}},
+              'unchanged_pages': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
+                  'required': ['path', 'reason', 'quote'],
+                  'properties': {k: {'type': 'string'} for k in ['path', 'reason', 'quote']}}},
               'edits': {'type': 'array', 'items': {'type': 'object', 'additionalProperties': False,
                   'required': ['path', 'old', 'new'], 'properties': {k: {'type': 'string'} for k in ['path', 'old', 'new']}}},
               'claims': SOURCED_ITEMS, 'requirements': SOURCED_ITEMS}}
@@ -1626,7 +1679,7 @@ def model_response(evidence, instruction, minimal_style_pass=False, *, schema=SC
     return json.loads(response.output_text)
 
 
-def apply_edits(files, proposal, allowed_sources):
+def apply_edits(files, proposal, allowed_sources, requested=()):
     blocker = proposal.get('blocker', '')
     if not isinstance(blocker, str):
         raise Blocked('Drafting response is invalid.')
@@ -1637,8 +1690,11 @@ def apply_edits(files, proposal, allowed_sources):
             or any(not isinstance(q, str) or not q.strip() or len(q) > 1000 or '\n' in q
                    for q in clarifications)):
         raise Blocked('Clarification questions are invalid or exceed the per-question limit.')
-    if not 1 <= len(proposal.get('edits', [])) <= 10 or not proposal.get('claims'):
-        raise Blocked('Draft requires 1–10 exact edits and a claim-to-source map.')
+    counts = Counter(edit['path'] for edit in proposal.get('edits', []))
+    if not counts or not proposal.get('claims'):
+        raise Blocked('Draft requires exact edits and a claim-to-source map.')
+    if max(counts.values()) > 10 or sum(n for path, n in counts.items() if path not in requested) > 10:
+        raise Blocked('Use at most ten edits per Jira-named page and ten total across other pages.')
     output = dict(files)
     for edit in proposal['edits']:
         path = edit['path']
@@ -1714,7 +1770,22 @@ def validated_model_response(files, evidence, allowed_sources, instruction, mini
                      if 'documentation' in source_context else files)
 
     def validate(proposal):
-        apply_edits(visible_files, proposal, allowed_sources)
+        requested = set(source_context.get('jira_documentation', []))
+        changes = apply_edits(visible_files, proposal, allowed_sources, requested)
+        unchanged = set()
+        for item in proposal.get('unchanged_pages', []):
+            path, reason = item['path'], item['reason']
+            if (path not in requested or path in changes or path in unchanged
+                    or not reason.strip() or '\n' in reason or len(reason) > 500):
+                raise Blocked('Give one concise reason per unchanged Jira file, excluding changed files.')
+            quote = item.get('quote', '').strip()
+            if not quote or quote not in source_context['documentation'][path]:
+                raise Blocked(f'Quote the actual release text that supports leaving {path} unchanged.')
+            unchanged.add(path)
+        missing = requested - changes.keys() - unchanged
+        if missing:
+            raise Blocked('Check every named release file. Supply edits or an unchanged_pages reason for: '
+                          + ', '.join(sorted(missing)))
         for page in proposal.get('related_pages', []):
             if (page['path'] not in files or not page['reason'].strip()
                     or '\n' in page['reason'] or len(page['reason']) > 500):
@@ -1795,6 +1866,61 @@ def trim_optional_upstream_content(value, allowed_sources, limit=None):
                       'See the input size breakdown in the run log.')
 
 
+def jira_text(value):
+    """Keep token boundaries in multiline Markdown, Jira rich text and link attributes."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, (list, dict)):
+        for child in value.values() if isinstance(value, dict) else value:
+            yield from jira_text(child)
+
+
+def jira_documentation_links(ticket):
+    """Resolve only PCSM links to path hints. Never fetch a URL from the ticket."""
+    links = set()
+    for url in re.findall(r'https?://[^\s<>"\x27)]+', '\n'.join(jira_text(ticket))):
+        path = unquote(re.split(r'[?#]', url, 1)[0]).rstrip('.,;:')
+        repo = f'https://github.com/{REPO}/blob/'
+        if path.startswith(repo):
+            # Branch names can contain slashes. Ignore the linked branch or SHA.
+            match = re.search(r'/(docs/[\w./-]+\.md|CONTRIBUTING\.md)$', path[len(repo):])
+            if match and '..' not in match[1].split('/'):
+                links.add(match[1])
+        for prefix in EXCLUDED_UPSTREAM_PATHS:
+            site = 'https://docs.percona.com' + prefix
+            if path.startswith(site):
+                page = path[len(site):]
+                if re.fullmatch(r'[\w./-]+\.html', page) and '..' not in page.split('/'):
+                    links.add('docs/' + page[:-5] + '.md')
+    return sorted(links)
+
+
+def jira_documentation_paths(files, evidence, documents):
+    """Match ticket references against known release paths, never arbitrary filesystem paths."""
+    ticket = evidence['jira']
+    refs = set(evidence['jira_documentation_links'] if 'jira_documentation_links' in evidence
+               else jira_documentation_links(ticket))
+    text = re.sub(r'https?://[^\s<>"\x27)]+', ' ', '\n'.join(jira_text(ticket)))
+    refs.update(re.findall(r'(?<![\w./-])(?:\./)?((?:[\w.-]+/)*[\w.-]+\.(?:md|html|yml|ini))(?![\w/-])', text))
+    aliases = {}
+    for path in files:
+        relative = path.removeprefix('docs/')
+        for alias in (relative, PurePosixPath(relative).name):
+            aliases.setdefault(alias, set()).add(path)
+    requested, unavailable = set(), set()
+    for ref in refs:
+        if '..' in ref.split('/'):
+            continue
+        path = re.sub(r'\.html$', '.md', ref)
+        if path in files or path in documents:
+            requested.add(path)
+        elif len(aliases.get(path, ())) == 1:
+            requested.update(aliases[path])
+        elif path.startswith('docs/') or path.endswith('.md'):
+            unavailable.add(ref)
+    return sorted(requested), sorted(unavailable)
+
+
 def select_documentation(files, evidence, documents):
     titles = {path: next(iter(re.findall(r'^#\s+(.+)$', text, re.MULTILINE)), Path(path).stem)
               for path, text in files.items()}
@@ -1815,8 +1941,19 @@ def select_documentation(files, evidence, documents):
         core_page = bool(evidence['implementation_prs']) and path in CORE_DOCUMENTATION
         return (-int(core_page), -int(explicit_path), -len(terms & title_terms), -len(terms & body_terms), path)
 
+    requested, unavailable = jira_documentation_paths(files, evidence, documents)
+    evidence['jira_documentation'] = requested
+    evidence['unavailable_documentation'] = unavailable
+    for path in requested:
+        if path in files:
+            documents[path] = files[path]
+    # The relevance budget limits optional pages. A named page is mandatory, like
+    # the ticket itself. Keep the normal reserve for revision and corrections.
+    if requested and len(json.dumps(documents)) > MAX_MODEL_INPUT_CHARS * 3 // 4:
+        raise Blocked('Named release files exceed the draft input budget. Split the request by page: '
+                      + ', '.join(requested))
     budget = min(MAX_DOCUMENTATION_CONTEXT_CHARS, MAX_MODEL_INPUT_CHARS // 5)
-    for path in sorted(files, key=relevance):
+    for path in sorted(files.keys() - documents.keys(), key=relevance):
         if len(json.dumps(documents | {path: files[path]})) <= budget:
             documents[path] = files[path]
     return titles
@@ -2647,7 +2784,7 @@ def related_coverage_paths(files, evidence, proposal):
 
 
 def coverage_gaps(files, evidence, proposal, sources, scope=''):
-    changes = apply_edits(files, proposal, sources)
+    changes = apply_edits(files, proposal, sources, evidence.get('jira_documentation', ()))
     context = files | changes
     paths = (set(COVERAGE_REVIEW_DOCUMENTATION) | changes.keys() | evidence['documentation'].keys()
              | set(evidence.get('related_coverage_paths', []))) & context.keys()
@@ -2675,6 +2812,7 @@ def coverage_gaps(files, evidence, proposal, sources, scope=''):
     } for item in evidence.get('development_commits', [])
         if item.get('details_available') and not item.get('represented_by_prs')]
     payload = {'jira': evidence['jira'], 'release': evidence.get('release'),
+               'tested_version': evidence.get('tested_version'),
                'implementation_sources': implementation_sources,
                'standalone_commits': standalone_commits,
                'implementation_docs': references, 'claim_to_source_map': proposal['claims'],
@@ -2761,8 +2899,9 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
                 remaining = coverage_gaps(files, repair_context, corrected, sources, scope)
                 previous = {(gap['path'], gap['source'], gap['quote']) for gap in gaps}
                 unresolved = {(gap['path'], gap['source'], gap['quote']) for gap in remaining}
-                corrected_result = apply_edits(files, corrected, sources)
-                original_result = apply_edits(files, reviewed, sources)
+                requested = evidence.get('jira_documentation', ())
+                corrected_result = apply_edits(files, corrected, sources, requested)
+                original_result = apply_edits(files, reviewed, sources, requested)
 
                 def preserves_edit(edit):
                     content = corrected_result.get(edit['path'], files[edit['path']])
@@ -2845,7 +2984,7 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
 
 def scoring_evidence(evidence):
     """Supply read-only, release-pinned CLI evidence for documentation-only tickets."""
-    release = evidence.get('release') or ''
+    release = evidence.get('tested_version') or evidence.get('release') or ''
     if (not evidence.get('documentation_only') or evidence.get('implementation_docs')
             or not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+', release)):
         return evidence
@@ -2962,6 +3101,10 @@ def draft_and_build(info, evidence, root):
                 context[str(p.relative_to(checkout))] = p.read_text()
     evidence['documentation_index'] = select_documentation(files, evidence, context)
     evidence['documentation'] = context
+    if evidence['jira_documentation']:
+        job_summary('Jira files supplied from the release checkout: ' + ', '.join(evidence['jira_documentation']))
+    if evidence['unavailable_documentation']:
+        job_summary('Missing or ambiguous release paths: ' + ', '.join(evidence['unavailable_documentation']))
     if evidence.get('documentation_only', False):
         evidence['documentation_only_scope'] = (
             'The Jira summary starts with [Doc] and no implementation PR is linked. '
@@ -3015,13 +3158,14 @@ def draft_and_build(info, evidence, root):
     reviewed['_quality_sources'] = source_revisions
     if needs_budget_review:
         merge_worker_clarifications(reviewed, [BUDGET_REVIEW_QUESTION])
-    changes = apply_edits(files, reviewed, sources)
+    changes = apply_edits(files, reviewed, sources, evidence['jira_documentation'])
+    reviewed['_unavailable_documentation'] = evidence['unavailable_documentation']
     image = build_image(checkout, root)
     build_docs(checkout, root / 'baseline', image)
     validate_changed_markdown(checkout, changes)
     build_docs(checkout, root / 'site', image)
     validate_rendered_links(root / 'baseline', root / 'site')
-    if remaining:
+    if remaining and not info.get('tested_version'):
         try:
             continuation = draft_continuation(files | changes, evidence, remaining, reviewed)
             if continuation:
@@ -3046,6 +3190,9 @@ def draft_continuation(files, evidence, remaining, first):
     context['jira'] = {**evidence['jira'], 'summary': evidence['jira'].get('summary', '') + ' ' + summary[:10_000]}
     context['documentation'] = {path: text for path, text in evidence['documentation'].items() if path not in files}
     context['documentation_index'] = select_documentation(files, context, context['documentation'])
+    # The first draft has already accounted for named files. The continuation
+    # is scoped exclusively to additional, previously unreviewed findings.
+    context['jira_documentation'] = []
     context['jira'] = evidence['jira']
     context['first_draft_claims'] = first['claims']
     sources = set()
@@ -3111,11 +3258,16 @@ def draft_continuation(files, evidence, remaining, first):
     return reviewed, changes
 
 
+def recheck_request(info, event):
+    current = verify(event)
+    if any(current.get(key) != info.get(key)
+           for key in ('release', 'base', 'sha', 'tested_version', 'ticket_snapshot')):
+        raise Blocked('Eligibility or base changed during drafting; review a fresh run.')
+
+
 def publish(info, proposal, changes, state, event, source_prs=()):
     # Recheck current eligibility immediately before external publication.
-    current = verify(event)
-    if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):
-        raise Blocked('Eligibility or base changed during drafting; review a fresh run.')
+    recheck_request(info, event)
     prior = existing_pr(info)
     if prior:
         return prior
@@ -3222,9 +3374,18 @@ def quality_rows(items):
 def draft_body(info, proposal, draft_sha):
     claims = quality_rows(proposal['claims'])
     marker = AUTOMATION_PR_MARKER + '\n'
+    if info.get('tested_version'):
+        marker += (f"Manual regeneration using reported PCSM **{info['tested_version']}** test results from Jira. "
+                   "This workflow did not rerun the product tests.\n\n")
     body = (marker + proposal['summary'] + '\n\nJira: ' + SITE + '/browse/' + info['issue']['key']
             + '\n\n### Claim-to-source map\n\n| Claim | Source | Locator |\n| --- | --- | --- |\n' + claims)
     related_pages = proposal.get('related_pages', [])
+    unchanged = proposal.get('unchanged_pages', [])
+    unavailable = proposal.get('_unavailable_documentation', [])
+    if unchanged or unavailable:
+        body += '\n\n### Jira file review\n\n' + '\n'.join(
+            [f"- `{page['path']}` — {page['reason'].strip()}" for page in unchanged]
+            + [f"- `{path}` — Missing or ambiguous in the target release." for path in unavailable])
     if related_pages:
         body += '\n\n### Related documentation follow-ups\n\n' + '\n'.join(
             f"- `{page['path']}` — {page['reason'].strip()}" for page in related_pages)
@@ -3331,6 +3492,9 @@ def publish_stack(info, state, event):
 
 
 def followups(info, pr, state, stage='backlink', title='Documentation draft PR'):
+    if info.get('tested_version'):
+        state.data['stages'][stage] = 'skipped (read-only regeneration)'
+        return
     links = jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink")
     if not any(link.get('object', {}).get('url') == pr['html_url'] for link in links):
         jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink", 'POST', {
@@ -3460,7 +3624,7 @@ def report_editorial_drafts(*drafts):
 def process(event):
     if required('PCSM_DOCS_ENABLED') != 'true':
         raise Blocked('Processing is disabled.')
-    validate_event(event)
+    validate_request(event)
     for name in ('OPENAI_API_KEY', 'PCSM_DOCS_MODEL'):
         required(name)
     ensure_state_branch()
@@ -3522,6 +3686,8 @@ def process(event):
                     evidence = collect_sources(info, tolerate_source_changes=True)
                     source_changed = True
                 source_changed = source_changed or evidence.get('source_changed_during_collection', False)
+                if info.get('tested_version'):
+                    evidence['tested_version'] = info['tested_version']
                 with tempfile.TemporaryDirectory(prefix='pcsm-docs-') as directory:
                     phase = 'draft and documentation build'
                     proposal, changes = draft_and_build(info, evidence, Path(directory))
@@ -3557,9 +3723,7 @@ def process(event):
                 if candidate and f'<!-- pcsm-docs-stack:{marker[1]}:2 -->' in (candidate.get('body') or ''):
                     continuation = candidate
         phase = 'eligibility recheck'
-        current = verify(event)
-        if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):
-            raise Blocked('Eligibility or base changed before PR follow-ups; review a fresh run.')
+        recheck_request(info, event)
         state.data['pr_url'] = pr['html_url']
         if continuation:
             state.data['continuation_pr_url'] = continuation['html_url']
@@ -3624,12 +3788,19 @@ def process(event):
 EVENT = {}
 if __name__ == '__main__':
     try:
-        EVENT = json.loads(required('PCSM_EVENT_JSON'))
         mode = sys.argv[1]
+        manual = os.environ.get('PCSM_MODE') == 'regenerate'
+        EVENT = regeneration_request() if manual else json.loads(required('PCSM_EVENT_JSON'))
         if mode == 'validate':
-            verify(EVENT, release_branch_mode='plan')
-            print('Validated event, Jira history, board, Needs Doc, Fix version and release branch selection.')
-        elif mode == 'process':
+            info = verify(EVENT, release_branch_mode='plan')
+            if os.environ.get('GITHUB_OUTPUT'):
+                with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+                    output.write(f"issue_key={EVENT['issue_key']}\n")
+            if manual:
+                job_summary(f"Regenerate {EVENT['issue_key']} with PCSM {info['tested_version']} evidence. "
+                            f"Target branch: {info['base']}. Jira and existing drafts are read-only.")
+            print('Verified ticket eligibility and documentation branch.')
+        elif (mode == 'regenerate' and manual) or (mode == 'process' and not manual):
             result = process(EVENT)
             print(json.dumps({k: result[k] for k in ('status', 'pr_url', 'continuation_pr_url', 'stages') if k in result}))
         else:
