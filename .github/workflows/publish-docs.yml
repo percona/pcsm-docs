@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.ref == 'refs/heads/main'
+    if: inputs.mode == 'preview' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -56,6 +56,15 @@ jobs:
           python automation/pcsm_docs/versioned_docs.py \
             --previous-sha "$PREVIOUS_SHA" --release-sha "$RELEASE_SHA" \
             --latest "$LATEST_SERIES" --output "$RUNNER_TEMP/versioned-docs"
+      - name: Verify the version menu, bookmarks and fallback in Chrome
+        env:
+          PREVIOUS_SHA: ${{ inputs.previous_sha }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          LATEST_SERIES: ${{ inputs.latest }}
+        run: |
+          python -m pip install playwright==1.56.0
+          python automation/pcsm_docs/check_version_preview.py \
+            --archive "$RUNNER_TEMP/versioned-docs/site.tar" --latest "$LATEST_SERIES"
       - uses: actions/upload-artifact@v4
         with:
           name: pcsm-versioned-docs-preview
@@ -86,3 +95,15 @@ jobs:
           git fetch "$RUNNER_TEMP/versioned-docs/publish.bundle" \
             refs/heads/pcsm-versioned-docs-build:refs/heads/pcsm-versioned-docs-build
           git push origin refs/heads/pcsm-versioned-docs-build:refs/heads/publish
+
+  render-staging:
+    needs: preview
+    if: inputs.mode == 'preview' && vars.PCSM_RENDER_STAGING_URL != ''
+    uses: ./.github/workflows/render-staging.yml
+    permissions:
+      contents: read
+      pull-requests: write
+    with:
+      previous_sha: ${{ inputs.previous_sha }}
+      release_sha: ${{ inputs.release_sha }}
+      latest: ${{ inputs.latest }}

@@ -3104,7 +3104,7 @@ def draft_version_selector(info, evidence, checkout, root):
     claims = [
         {'claim': 'Enable the version selector and set the release label.',
          'source': jira_url, 'locator': 'Release branches and version metadata'},
-        {'claim': 'Explain version switching and link to the release notes.',
+        {'claim': 'Mark the active version and explain switching, fallback and the latest release.',
          'source': jira_url, 'locator': 'Acceptance criteria'},
         {'claim': 'Avoid requests for missing local stylesheets and fonts.',
          'source': jira_url, 'locator': 'MkDocs configuration'},
@@ -3537,6 +3537,8 @@ def draft_body(info, proposal, draft_sha):
         link = f'[{label}](<{source}>)' if len(source) <= 280 else 'See full report'
         lines.append(f"| {compact_text(item['claim'], 140)} | {link} · {locator} |")
 
+    if proposal.get('_checks'):
+        lines.extend(['', compact_text(proposal['_checks'], 210)])
     report = draft_report(info, proposal, draft_sha)
     if run:
         lines.extend(['', f'[Checks and full evidence]({run})'])

@@ -421,6 +421,7 @@ class Guards(unittest.TestCase):
 
     def test_review_handoff_lists_followups_and_developer_questions(self):
         proposal = self.proposal()
+        proposal['_checks'] = 'Strict documentation builds passed.'
         proposal['related_pages'] = [
             {'path': 'docs/api.md', 'reason': 'Verify the timeout cross-reference.'}]
         proposal['clarifications'] = ['Does this apply to sharded clusters?']
@@ -428,6 +429,7 @@ class Guards(unittest.TestCase):
             {'issue': {'key': 'PCSM-1'}, 'release': '1.2.0', 'sha': 'base-sha'},
             proposal, 'draft-sha')
         self.assertIn('| Claim | Source |', body)
+        self.assertIn('Strict documentation builds passed.', body)
         self.assertNotIn('Verify the timeout cross-reference.', body)
         self.assertNotIn('quality scorecard', body)
         report = w.draft_report({'issue': {'key': 'PCSM-1'}, 'release': '1.2.0', 'sha': 'base-sha'},

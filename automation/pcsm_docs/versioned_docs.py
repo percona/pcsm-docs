@@ -19,12 +19,20 @@ OLD_GUIDE = (
     'where a feature appeared or a change was introduced. Please also take a look at the release '
     'notes for detailed information.'
 )
-VERSION_GUIDE = (
+PREVIOUS_GUIDE = (
     'Use the version selector at the top of the page to choose the documentation for your '
     '{{pcsm.short}} version. If the page is unavailable in that version, the selector opens '
     'the documentation home page for that version.\n\n'
     'See the [release notes](release-notes.md) for new features, changes, and bug fixes.'
 )
+VERSION_GUIDE = (
+    'Use the version selector to choose the documentation for your {{pcsm.short}} version. '
+    'A check mark identifies the current version. '
+    "If a page doesn't exist in the selected version, the selector opens that version's home page.\n\n"
+    'The `latest` link opens the documentation for the latest published release. '
+    'See the [release notes](release-notes.md) for features, changes, and bug fixes.'
+)
+SELECTOR_ASSETS = {'extra_css': 'css/version-selector.css', 'extra_javascript': 'js/version-selector.js'}
 LOCAL_PUBLISH_BRANCH = 'pcsm-versioned-docs-build'
 RELEASE = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+')
 RELEASE_LINE = re.compile(r"(?m)^release:[ \t]*(['\"]?)([0-9]+\.[0-9]+\.[0-9]+)\1([ \t]*(?:#[^\n]*)?)$")
@@ -74,11 +82,24 @@ def version_guide(content):
     if not section:
         raise VersionedDocsError('Missing Versions section in about-docs.md.')
     old = section[1].strip()
-    if old != OLD_GUIDE:
+    if old not in (OLD_GUIDE, PREVIOUS_GUIDE):
         if 'the documentation always reflects the latest' in old:
             raise VersionedDocsError('Review the modified Versions section in about-docs.md.')
         return content
     return content[:section.start(1)] + '\n' + VERSION_GUIDE + '\n\n' + content[section.end():]
+
+
+def with_selector_assets(config):
+    """Add one entry to each existing MkDocs asset list."""
+    for key, asset in SELECTOR_ASSETS.items():
+        block = re.search(rf'(?m)^{key}:[ \t]*\n((?:[ \t]+-[ \t]+[^\n]*\n)*)', config)
+        if not block:
+            if re.search(rf'(?m)^{key}:', config):
+                raise VersionedDocsError(f'Review nonstandard {key} configuration.')
+            config = config.rstrip() + f'\n\n{key}:\n  - {asset}\n'
+        elif not re.search(rf'(?m)^\s*-\s+{re.escape(asset)}\s*$', block[1]):
+            config = config[:block.start(1)] + f'  - {asset}\n' + config[block.start(1):]
+    return config
 
 
 def selector_changes(checkout, release):
@@ -86,7 +107,8 @@ def selector_changes(checkout, release):
     if not RELEASE.fullmatch(release):
         raise VersionedDocsError('A version selector draft requires a major.minor.patch Jira Fix Version.')
     originals = {}
-    for name in ('mkdocs-base.yml', 'variables.yml', ABOUT, DESIGN):
+    for name in ('mkdocs-base.yml', 'variables.yml', ABOUT, DESIGN,
+                 *('docs/' + asset for asset in SELECTOR_ASSETS.values())):
         path = checkout / name
         if path.resolve() != checkout.resolve() / name:
             raise VersionedDocsError('Version selector files must be regular paths in the documentation checkout.')
@@ -100,9 +122,15 @@ def selector_changes(checkout, release):
     for asset in ('css/percona.css', 'css/landing.css'):
         if not (checkout / 'docs' / asset).is_file():
             config = re.sub(r'(?m)^  - ' + re.escape(asset) + r'[ \t]*\n', '', config)
-    candidates = {'mkdocs-base.yml': config,
+    candidates = {'mkdocs-base.yml': with_selector_assets(config),
                   'variables.yml': variables[:marked.start(2)] + release + variables[marked.end(2):],
                   ABOUT: version_guide(originals[ABOUT])}
+    for asset in SELECTOR_ASSETS.values():
+        path = 'docs/' + asset
+        template = Path(__file__).with_name('selector') / Path(asset).name
+        candidates[path] = template.read_text(encoding='utf-8')
+        if path in originals and originals[path] != candidates[path]:
+            raise VersionedDocsError(f'Review existing selector asset before replacing {path}.')
     if DESIGN in originals:
         # Keep installed fonts and the existing fallback stack. Avoid requests for missing files.
         def font_source(match):
@@ -111,7 +139,7 @@ def selector_changes(checkout, release):
             return 'src: local("' + match[1][:-4] + '");'
         candidates[DESIGN] = re.sub(r'src: url\("\.\./fonts/(Poppins-[A-Za-z]+\.ttf)"\);',
                                     font_source, originals[DESIGN])
-    return {name: body for name, body in candidates.items() if body != originals[name]}
+    return {name: body for name, body in candidates.items() if body != originals.get(name)}
 
 
 REDIRECT_MARKER = '<!-- PCSM legacy page -->'
