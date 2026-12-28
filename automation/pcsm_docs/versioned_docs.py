@@ -184,7 +184,7 @@ def normalize_homepage_sitemap(sitemap, slot):
         compressed.write_bytes(gzip.compress(updated.encode('utf-8'), mtime=0))
 
 
-def build_versions(checkout, previous_sha, release_sha, latest, output):
+def build_versions(checkout, previous_sha, release_sha, latest, output, *, preview_release=None):
     """Build both pinned sources into a local Mike branch and export the preview."""
     if not all(re.fullmatch(r'[0-9a-f]{40}', sha) for sha in (previous_sha, release_sha)):
         raise VersionedDocsError('Use full reviewed documentation commit SHAs for both versions.')
@@ -203,6 +203,11 @@ def build_versions(checkout, previous_sha, release_sha, latest, output):
                 worktrees.append(source)
                 versions[name] = tuple(map(int, release_value(
                     (source / 'variables.yml').read_text(encoding='utf-8')).group(2).split('.')))
+            # A draft can target the new series before variables.yml has been bumped.
+            if preview_release is not None:
+                if not RELEASE.fullmatch(preview_release):
+                    raise VersionedDocsError('Invalid preview release.')
+                versions['release'] = tuple(map(int, preview_release.split('.')))
             if versions['previous'][:2] >= versions['release'][:2]:
                 raise VersionedDocsError('The previous ref must contain an older documentation series.')
             if git(checkout, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/publish').strip():
@@ -240,7 +245,8 @@ def build_versions(checkout, previous_sha, release_sha, latest, output):
                     raise VersionedDocsError(f'Mike generated unexpected metadata for {slot}.')
                 git(checkout, 'cat-file', '-e', f'{LOCAL_PUBLISH_BRANCH}:{slot}/index.html')
             git(checkout, 'archive', '--format=tar', f'--output={output / "site.tar"}', LOCAL_PUBLISH_BRANCH)
-            git(checkout, 'bundle', 'create', str(output / 'publish.bundle'), LOCAL_PUBLISH_BRANCH)
+            if preview_release is None:
+                git(checkout, 'bundle', 'create', str(output / 'publish.bundle'), LOCAL_PUBLISH_BRANCH)
         finally:
             for worktree in worktrees:
                 git(checkout, 'worktree', 'remove', '--force', str(worktree))

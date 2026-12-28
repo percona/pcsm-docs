@@ -194,10 +194,20 @@ jobs:
 
   render-staging:
     needs: process
-    if: needs.process.outputs.editorial_prs != '' && vars.PCSM_RENDER_STAGING_URL != ''
-    uses: ./.github/workflows/render-staging.yml
+    if: needs.process.outputs.editorial_prs != '' && vars.PCSM_DRAFT_RENDER_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
-      contents: read
-      pull-requests: write
-    with:
-      drafts: ${{ needs.process.outputs.editorial_prs }}
+      actions: write
+    steps:
+      - name: Queue a separate Render preview for each new draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBERS: ${{ needs.process.outputs.editorial_prs }}
+        run: |
+          read -r -a drafts <<< "$PR_NUMBERS"
+          for entry in "${drafts[@]}"; do
+            [[ "$entry" =~ ^([1-9][0-9]*)(:([0-9a-f]{40}))?$ ]] || exit 1
+            gh workflow run render-staging.yml --repo "$GITHUB_REPOSITORY" --ref main \
+              -f "pr_number=${BASH_REMATCH[1]}" -f "expected_head=${BASH_REMATCH[3]}"
+          done

@@ -1,0 +1,153 @@
+name: Build and verify an isolated Render preview
+
+on:
+  workflow_call:
+    inputs:
+      pr_number:
+        type: string
+        required: true
+      expected_head:
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: draft-preview-${{ inputs.pr_number }}
+  cancel-in-progress: false
+
+env:
+  PR_NUMBER: ${{ inputs.pr_number }}
+  EXPECTED_HEAD: ${{ inputs.expected_head }}
+  PCSM_DRAFT_RENDER_URL: ${{ vars.PCSM_DRAFT_RENDER_URL }}
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      head: ${{ steps.pr.outputs.head }}
+      baseline: ${{ steps.pr.outputs.baseline }}
+      previous: ${{ steps.pr.outputs.previous }}
+      release: ${{ steps.pr.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Pin the draft and previous series
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 automation/pcsm_docs/draft_preview.py resolve
+
+  build:
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HEAD_SHA: ${{ needs.resolve.outputs.head }}
+      BASELINE: ${{ needs.resolve.outputs.baseline }}
+      PREVIOUS: ${{ needs.resolve.outputs.previous }}
+      RELEASE: ${{ needs.resolve.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build the two series and test the archive in Chrome
+        run: |
+          python -m pip install -r requirements.txt playwright==1.56.0
+          git config user.name 'GitHub Actions'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          python automation/pcsm_docs/draft_preview.py build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: draft-preview
+          path: ${{ runner.temp }}/draft/site.tar
+          if-no-files-found: error
+
+  stage:
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      revision: ${{ steps.push.outputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: draft-preview
+          path: ${{ runner.temp }}/draft
+      - uses: actions/checkout@v4
+        with:
+          ref: staging/pcsm-draft-previews
+          path: staging
+      - name: Push static files only to the isolated staging branch
+        id: push
+        env:
+          HEAD_SHA: ${{ needs.resolve.outputs.head }}
+          BASELINE: ${{ needs.resolve.outputs.baseline }}
+          PREVIOUS: ${{ needs.resolve.outputs.previous }}
+          RELEASE: ${{ needs.resolve.outputs.release }}
+        run: python automation/pcsm_docs/draft_preview.py stage
+
+  verify:
+    needs: [resolve, stage]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      pages: ${{ steps.live.outputs.pages }}
+      fallback: ${{ steps.live.outputs.fallback }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.56.0
+      - name: Wait for the exact deployment and verify the live preview
+        id: live
+        env:
+          HEAD_SHA: ${{ needs.resolve.outputs.head }}
+          BASELINE: ${{ needs.resolve.outputs.baseline }}
+          PREVIOUS: ${{ needs.resolve.outputs.previous }}
+          RELEASE: ${{ needs.resolve.outputs.release }}
+          REVISION: ${{ needs.stage.outputs.revision }}
+        run: python automation/pcsm_docs/draft_preview.py verify
+
+  report:
+    needs: [resolve, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm the PR head and update the description
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.resolve.outputs.head }}
+          PREVIOUS: ${{ needs.resolve.outputs.previous }}
+          RELEASE: ${{ needs.resolve.outputs.release }}
+          PAGES: ${{ needs.verify.outputs.pages }}
+          FALLBACK: ${{ needs.verify.outputs.fallback }}
+        run: python3 automation/pcsm_docs/draft_preview.py report

@@ -70,8 +70,8 @@ def compare_snapshot(base, revision, slots):
     return len(pages)
 
 
-def result(slots, latest, count, fallback):
-    base = staging_url()
+def result(slots, latest, count, fallback, *, base=None):
+    base = base or staging_url()
     links = ' · '.join(f'[PCSM {slot[:-2]}]({base}{slot}/)' for slot in slots)
     current = list(slots)[0 if latest == 'previous' else 1][:-2]
     checks = 'the active check mark, switching both ways and bookmarks'

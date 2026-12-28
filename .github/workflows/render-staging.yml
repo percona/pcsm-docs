@@ -13,6 +13,13 @@ on:
         type: string
         default: previous
   workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Build a specific automation PR on isolated staging. Leave blank for the existing combined snapshot.
+        type: string
+      expected_head:
+        description: Optional full draft commit SHA
+        type: string
   repository_dispatch:
     types: [pcsm-render-staging-ready]
 
@@ -28,7 +35,7 @@ env:
 
 jobs:
   verify:
-    if: vars.PCSM_RENDER_STAGING_URL != ''
+    if: inputs.pr_number == '' && vars.PCSM_RENDER_STAGING_URL != ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -68,3 +75,16 @@ jobs:
           PAGES: ${{ needs.verify.outputs.pages }}
           FALLBACK: ${{ needs.verify.outputs.fallback }}
         run: python automation/pcsm_docs/render_staging.py publish
+
+  draft:
+    if: >-
+      github.repository == 'percona/pcsm-docs' && github.event_name == 'workflow_dispatch' &&
+      inputs.pr_number != '' && (github.ref == 'refs/heads/main' ||
+      (inputs.expected_head != '' && github.sha == vars.PCSM_PREVIEW_TRIAL_SHA))
+    uses: ./.github/workflows/draft-preview.yml
+    permissions:
+      contents: write
+      pull-requests: write
+    with:
+      pr_number: ${{ inputs.pr_number }}
+      expected_head: ${{ inputs.expected_head }}
