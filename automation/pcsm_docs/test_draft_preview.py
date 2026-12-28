@@ -16,7 +16,7 @@ HOST = 'https://pcsm-draft-staging.onrender.com'
 
 
 def pr():
-    return {'body': draft.AUTOMATION_PR_MARKER + '\nOriginal notes', 'state': 'open',
+    return {'body': render_staging.AUTOMATION_PR_MARKER + '\nOriginal notes', 'state': 'open',
             'user': {'login': 'percona-pcsm-docs-automation[bot]'},
             'base': {'ref': '1.3.0'}, 'head': {'repo': {'full_name': draft.REPO},
                                              'ref': 'automation/example', 'sha': SHA}}
@@ -24,7 +24,7 @@ def pr():
 
 @patch.dict(os.environ, PR_NUMBER='12', HEAD_SHA=SHA, BASELINE='b' * 40, PREVIOUS='1.2.0',
             RELEASE='1.3.0', PCSM_DRAFT_RENDER_URL=HOST, PAGES='103', FALLBACK='1',
-            GITHUB_RUN_ID='100', REVISION='c' * 40)
+            GITHUB_RUN_ID='100', VERIFICATION='success', REVISION='c' * 40)
 class DraftPreviewTests(unittest.TestCase):
     def test_baseline_uses_version_order_and_excludes_target_series(self):
         self.assertEqual(draft.previous_branch('1.11.1', ['1.9.0', '1.10.0', '1.11.0', '1.12.0', 'main']), '1.10.0')
@@ -119,6 +119,45 @@ class DraftPreviewTests(unittest.TestCase):
         with patch.dict(os.environ, HEAD_SHA='d' * 40), self.assertRaises(ValueError):
             draft.report()
         self.assertEqual(api.call_count, 4)
+
+    @patch.object(draft, 'gh')
+    def test_pending_block_replaced_on_failure_and_later_success(self, api):
+        current = pr()
+        current['body'] += '\n\n' + draft.RENDER_PENDING + '\n\nReview notes.'
+
+        def github(path, method='GET', data=None):
+            if method == 'PATCH':
+                current.update(data)
+            return dict(current)
+
+        api.side_effect = github
+        with patch.dict(os.environ, VERIFICATION='failure', PAGES=''):
+            draft.report()
+        self.assertNotIn(draft.RENDER_PENDING, current['body'])
+        self.assertIn('checks did not pass', current['body'])
+        self.assertIn('actions/runs/100', current['body'])
+        self.assertNotIn(HOST, current['body'])
+        draft.report()
+        self.assertNotIn('checks did not pass', current['body'])
+        self.assertEqual(current['body'].count('### Render staging'), 1)
+        self.assertEqual(current['body'].count(HOST), 2)
+        self.assertTrue(current['body'].endswith('Review notes.'))
+        completed = current['body']
+        with patch.dict(os.environ, VERIFICATION='skipped', PAGES=''):
+            draft.report()
+        self.assertEqual(completed, current['body'])
+
+    @patch.object(draft, 'gh')
+    def test_pending_replacement_on_stacked_draft(self, api):
+        current = pr()
+        marker = '<!-- pcsm-docs-stack:' + 'e' * 64 + ':1 -->\n'
+        current['body'] = marker + current['body'] + '\n\n' + draft.RENDER_PENDING
+        api.return_value = current
+        draft.target('12', SHA)
+        body = render_staging.updated_body(current, SHA, 'Verified')
+        self.assertTrue(body.startswith(marker + render_staging.AUTOMATION_PR_MARKER))
+        self.assertNotIn(draft.RENDER_PENDING, body)
+        self.assertIn('Verified', body)
 
     @patch.object(draft, 'gh')
     def test_concurrent_notes_block_update(self, api):

@@ -13,11 +13,10 @@ from urllib.request import HTTPRedirectHandler, build_opener
 
 from check_version_preview import PREFIX, check
 from versioned_docs import git
-from worker import AUTOMATION_PR_MARKER, REPO, gh, job_summary, workflow_run_url
+from worker import (AUTOMATION_PR_MARKER, RENDER_END as END, RENDER_START as START,
+                    REPO, gh, job_summary, workflow_run_url)
 
 BRANCH = 'staging/pcsm-version-preview'
-START = '<!-- pcsm-render:start -->'
-END = '<!-- pcsm-render:end -->'
 SHA = r'[0-9a-f]{40}'
 
 
@@ -147,12 +146,18 @@ def verify():
         print(f'revision={revision}\npages={count}\nfallback={int(fallback)}', file=out)
 
 
+def automation_body(body):
+    # Stacked drafts carry an additional event marker before the normal header.
+    body = re.sub(r'\A<!-- pcsm-docs-stack:[0-9a-f]{64}:[12] -->\r?\n', '', body or '')
+    return body.startswith(AUTOMATION_PR_MARKER)
+
+
 def updated_body(pr, sha, report):
     body = pr.get('body') or ''
     if (pr['state'] != 'open' or pr['head']['sha'] != sha or
             (pr['head'].get('repo') or {}).get('full_name') != REPO or
             pr['user']['login'] != 'percona-pcsm-docs-automation[bot]' or
-            not body.startswith(AUTOMATION_PR_MARKER)):
+            not automation_body(body)):
         return body
     section = f'{START}\n{report} · Tested `{sha[:12]}`\n{END}'
     if START not in body and END not in body:

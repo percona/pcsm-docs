@@ -720,6 +720,23 @@ class Publication(unittest.TestCase):
             return w.publish(self.info, self.proposal, self.changes,
                              self.state, event(), [])
 
+    @patch.dict(os.environ, PCSM_DRAFT_RENDER_URL='https://pcsm-draft-staging.onrender.com')
+    def test_preview_notice_in_initial_create_request(self):
+        self.publish()
+        body = next(data['body'] for path, method, data, _ in self.calls
+                    if (path, method) == ('pulls', 'POST'))
+        self.assertEqual(body.count(w.RENDER_PENDING), 1)
+        self.assertLess(body.index(w.RENDER_PENDING), body.index('| Claim | Source |'))
+        self.assertIn('Links will appear here automatically', body)
+        self.assertNotIn('onrender.com', body)
+
+    @patch.dict(os.environ, PCSM_DRAFT_RENDER_URL='')
+    def test_no_pending_preview_when_disabled(self):
+        self.publish()
+        body = next(data['body'] for path, method, data, _ in self.calls
+                    if (path, method) == ('pulls', 'POST'))
+        self.assertNotIn(w.RENDER_START, body)
+
     def test_creates_and_verifies_draft_pr(self):
         pr = self.publish()
         create_call = next(call for call in self.calls if call[:2] == ('pulls', 'POST'))

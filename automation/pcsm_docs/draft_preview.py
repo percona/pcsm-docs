@@ -13,9 +13,11 @@ from urllib.error import URLError
 from urllib.request import build_opener
 
 from check_version_preview import PREFIX, check, serve
-from render_staging import NoRedirect, SHA, compare_snapshot, read_staged_file, result, retry_window, updated_body
+from render_staging import (NoRedirect, SHA, automation_body, compare_snapshot,
+                            read_staged_file, result, retry_window, updated_body)
 from versioned_docs import RELEASE, build_versions, git
-from worker import AUTOMATION_PR_MARKER, REPO, gh, job_summary, workflow_run_url
+from worker import (RENDER_END, RENDER_PENDING, RENDER_START,
+                    REPO, gh, job_summary, workflow_run_url)
 
 STAGE = 'staging/pcsm-draft-previews'
 META = """<meta name="robots" content="noindex,nofollow,noarchive">
@@ -36,7 +38,7 @@ def target(number, expected=''):
     head, base = pr['head'], pr['base']
     if (pr['state'] != 'open' or pr['user']['login'] != 'percona-pcsm-docs-automation[bot]'
             or (head.get('repo') or {}).get('full_name') != REPO or not head['ref'].startswith('automation/')
-            or not (pr.get('body') or '').startswith(AUTOMATION_PR_MARKER)
+            or not automation_body(pr.get('body'))
             or not re.fullmatch(SHA, head['sha']) or (expected and head['sha'] != expected)):
         raise ValueError('Expected an open, unchanged automation PR in the documentation repository.')
     release = base['ref']
@@ -233,8 +235,16 @@ def report():
     pr, release = target(number, head)
     if release != os.environ['RELEASE']:
         raise ValueError('PR base changed after verification.')
-    text = result(slots(), 'previous', int(os.environ['PAGES']), os.environ['FALLBACK'] == '1', base=base)
-    body = updated_body(pr, head, text)
+    if os.environ['VERIFICATION'] == 'success':
+        text = result(slots(), 'previous', int(os.environ['PAGES']), os.environ['FALLBACK'] == '1', base=base)
+        body = updated_body(pr, head, text)
+    else:
+        # Never replace an earlier successful report or reviewer notes on a failed rerun.
+        if pr['body'].count(RENDER_PENDING) != 1:
+            return
+        failed = (f'{RENDER_START}\n**Render preview checks did not pass.** '
+                  f'[View the workflow run]({workflow_run_url()}).\n{RENDER_END}')
+        body = pr['body'].replace(RENDER_PENDING, failed)
     if body == pr['body']:
         job_summary('The description already contains staging notes. Left it unchanged.')
         return
@@ -246,7 +256,7 @@ def report():
     saved = gh(f'pulls/{number}', 'PATCH', {'body': body})
     if saved['body'] != body or saved['head']['sha'] != head:
         raise ValueError('Could not confirm the updated description and head.')
-    job_summary(f'Added the verified Render preview to #{number} for {head[:12]}.')
+    job_summary(f'Updated the Render preview status on #{number} for {head[:12]}.')
 
 
 if __name__ == '__main__':
