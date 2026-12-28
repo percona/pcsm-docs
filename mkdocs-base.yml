@@ -60,6 +60,7 @@ theme:
     - toc.follow      
 
 extra_css:
+  - css/version-selector.css
   - https://unicons.iconscout.com/release/v3.0.3/css/line.css
   - https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.4.0/css/font-awesome.min.css
   - css/extra.css
@@ -72,6 +73,7 @@ extra_css:
   - css/algolia.css
 
 extra_javascript:
+  - js/version-selector.js
   - js/promptremover.js
   - js/consent.js
   - js/rating.js

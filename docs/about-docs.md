@@ -4,9 +4,9 @@ This documentation provides comprehensive information about the features and ope
 
 ## Versions
 
-Use the version selector at the top of the page to choose the documentation for your {{pcsm.short}} version. If the page is unavailable in that version, the selector opens the documentation home page for that version.
+Use the version selector to choose the documentation for your {{pcsm.short}} version. A check mark identifies the current version. If a page does not exist in the selected version, the selector opens that version's home page.
 
-See the [release notes](release-notes.md) for new features, changes, and bug fixes.
+The `latest` link opens the documentation for the latest published release. See the [release notes](release-notes.md) for features, changes, and bug fixes.
 
 ## Report an issue or request a change
 
