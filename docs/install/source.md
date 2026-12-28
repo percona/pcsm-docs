@@ -24,21 +24,24 @@ Here's how to build {{pcsm.full_name}}:
     $ cd pcsm
     ```
 
-2. Build the project using the Makefile:
+2. From the cloned repository, choose a build method:
 
-    ```{.bash data-prompt="$"}
-    $ make build
-    ```
+    * **Makefile:** `make build` writes `pcsm` to the repository's `bin` directory.
 
-    Alternatively, you can install {{pcsm.short}} from the cloned repo using `go install`:
+        ```bash
+        make build
+        export PATH="$PWD/bin:$PATH"
+        pcsm version
+        ```
 
-    ```{.bash data-prompt="$"}
-    $ go install .
-    ```
+    * **Go:** Use `-o` to write the executable to `$HOME/.local/bin/pcsm`. You can omit `-buildvcs=false` when Git metadata is available for version stamps.
 
-    This installs `pcsm` into your `GOBIN` directory. 
-
-3. Add `GOBIN` to your `PATH`. This makes `pcsm` a global command in your terminal.
+        ```bash
+        mkdir -p "$HOME/.local/bin"
+        go build -buildvcs=false -o "$HOME/.local/bin/pcsm" .
+        export PATH="$HOME/.local/bin:$PATH"
+        pcsm version
+        ```
 
 ## Next steps
 

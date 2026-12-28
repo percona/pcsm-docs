@@ -186,7 +186,7 @@ The following are response fields:
 | `lastReplicatedOpTime.ts` | string | The timestamp of the last replicated operation time.  |
 | `lastReplicatedOpTime.isoDate` | date.Time | The human-readable representation of the last replicated operation time.  |
 | `initialSync.completed` | boolean | Initial sync completion status |
-| `initialSync.lagTime` | number | The lag time in logical seconds until the initial sync completed|
+| `initialSync.lagTimeSeconds` | number | Lag in logical seconds until initial sync completes. {{pcsm.short}} omits this field when the value is zero. |
 | `initialSync.cloneCompleted` | boolean | Clone process completion status |
 | `initialSync.estimatedCloneSizeBytes` | number | Estimated total size to clone (bytes) |
 | `initialSync.clonedSizeBytes` | number | Current cloned size (bytes) |

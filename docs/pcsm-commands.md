@@ -19,7 +19,7 @@ The following flag is available on all subcommands:
 
 Display the current version of Percona ClusterSync for MongoDB.
 
-```{.bash data-prompt="$"$}
+```{.bash data-prompt="$"}
 $ pcsm version
 ```
 
@@ -27,13 +27,13 @@ $ pcsm version
 
 Get the status of the replication process.
 
-```{.bash data-prompt="$"$}
+```{.bash data-prompt="$"}
 $ pcsm status
 ```
 
 If the PCSM server is running on a non-default port, specify it with `--port` flag:
 
-```{.bash data-prompt="$"$}
+```{.bash data-prompt="$"}
 $ pcsm status --port 3000
 ```
 
@@ -42,7 +42,7 @@ $ pcsm status --port 3000
 
 Starts cluster replication.
 
-```{.bash data-prompt="$"$}
+```{.bash data-prompt="$"}
 $ pcsm start
 ```
 
@@ -80,17 +80,26 @@ Available flags:
 
 ### reset
 
-Resets the `PCSM` state and deletes the metadata collections from target deployment. The command doesn't touch application data, so whatever an earlier run or an interrupted clone copied stays on the target. After the reset, restart the `PCSM` service and start the data replication from scratch. By default, the new run fails if the target databases still exist. Clean them up first, or [choose a collision resolution](install/usage.md#choose-a-collision-resolution) that drops them. Read more about the flow in [Troubleshooting guide](troubleshooting.md) 
+`pcsm reset` clears {{pcsm.short}} state by deleting its metadata collections from the target. Application data stays on the target. That data includes documents from an earlier run or an interrupted clone.
 
-```{.bash data-prompt="$"$}
-$ pcsm reset --target
+Stop every {{pcsm.short}} instance that uses the target. This includes standbys. Set `PCSM_TARGET_URI` in your shell to the [target connection string](install/authentication.md#set-mongodb-connection-string-uri). Verify that the URI points to the intended target before you run reset:
+
+```{.bash data-prompt="$"}
+$ pcsm reset --target "$PCSM_TARGET_URI"
 ```
+
+A successful reset reports `OK: reset all`.
+
+!!! warning "Preserve target data before another run"
+    `dropDbs` drops whole occupied target databases. `dropColls` drops existing selected target collections. Review [Choose a collision resolution](install/usage.md#choose-a-collision-resolution) before you remove target data or select a drop option.
+
+Restart {{pcsm.short}} after reset. Start replication from the initial sync with the intended run options. Check `pcsm status` after `pcsm start`, even if the start response says `ok: true`. By default, the run fails if a target database the run needs already exists. See [Recovery steps](troubleshooting.md#recovery-steps).
 
 ### finalize
 
 Finalize cluster replication.
 
-```{.bash data-prompt="$"$}
+```{.bash data-prompt="$"}
 $ pcsm finalize
 ```
 
@@ -98,7 +107,7 @@ $ pcsm finalize
 
 Pause cluster replication.
 
-```{.bash data-prompt="$"$}
+```{.bash data-prompt="$"}
 $ pcsm pause
 ```
 
@@ -106,7 +115,7 @@ $ pcsm pause
 
 Resume cluster replication.
 
-```{.bash data-prompt="$"$}
+```{.bash data-prompt="$"}
 $ pcsm resume
 ```
 
