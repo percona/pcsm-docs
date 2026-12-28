@@ -9,25 +9,25 @@
 
 @font-face {
     font-family: "Poppins";
-    src: url("../fonts/Poppins-Regular.ttf");
+    src: local("Poppins-Regular");
     font-weight: normal;
     font-style: normal;
 }
 @font-face {
     font-family: "Poppins";
-    src: url("../fonts/Poppins-Italic.ttf");
+    src: local("Poppins-Italic");
     font-weight: normal;
     font-style: italic;
 }
 @font-face {
     font-family: "Poppins";
-    src: url("../fonts/Poppins-SemiBold.ttf");
+    src: local("Poppins-SemiBold");
     font-weight: bold;
     font-style: normal;
 }
 @font-face {
     font-family: "Poppins";
-    src: url("../fonts/Poppins-SemiBoldItalic.ttf");
+    src: local("Poppins-SemiBoldItalic");
     font-weight: bold;
     font-style: italic;
 }
