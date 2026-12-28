@@ -244,6 +244,7 @@ The workflow's validation job still requires the latest Jira transition. If Jira
 The worker retries a temporary Jira or GitHub API read failure once within the same run. This includes the read-only Jira issue search. Optional evidence reads with their own timeout keep that limit. If a service asks the worker to wait longer than 10 seconds before retrying, the worker stops that request. GitHub and Jira writes continue to use the existing read-back and reconciliation checks.
 
 If no verified PR exists, use the run summary for failure details. Preparation failures before publication are checkpointed as `retryable` and release the ticket lock before outcome notification. After correcting the cause, replay the same captured event while it remains eligible. If interrupted before release, replay recovers that recorded owner first. Publication or uncertain writes remain blocked for reconciliation.
+For a terminal GitHub HTTP error, the worker log and run summary include the request method, API path, and status. They also include the GitHub request ID, endpoint permissions, and a sanitized error message when available. The checkpoint keeps the generic failure status for recovery.
 A failed comment request leaves the verified PR intact and the run blocked for review.
 The worker does not process review feedback; outcome comments state that human review is required.
 
