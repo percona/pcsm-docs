@@ -60,20 +60,20 @@ theme:
     - toc.follow      
 
 extra_css:
+  - css/version-selector.css
   - https://unicons.iconscout.com/release/v3.0.3/css/line.css
   - https://cdnjs.cloudflare.com/ajax/libs/font-awesome/4.4.0/css/font-awesome.min.css
-  - css/percona.css
   - css/extra.css
   - css/design.css
   - css/osano.css
   - css/mongodb.css
-  - css/landing.css
   - css/nocopy.css
   - css/rating.css
   - css/kapa.css
   - css/algolia.css
 
 extra_javascript:
+  - js/version-selector.js
   - js/promptremover.js
   - js/consent.js
   - js/rating.js
@@ -222,4 +222,6 @@ nav:
       - Copyright and licensing: copyright.md
       - Trademark policy: trademark-policy.md 
 
-
+extra:
+  version:
+    provider: mike
