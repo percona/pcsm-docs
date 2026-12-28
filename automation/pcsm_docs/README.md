@@ -3,6 +3,28 @@
 This workflow runs on GitHub-hosted runners with the Jira, GitHub, and OpenAI Responses APIs.
 Configure a model supported by the OpenAI Responses API.
 
+## Regenerate a draft from existing test results
+
+Use this option to create a separate draft for a ticket already in **In QA** or **In Doc**.
+The ticket must be on board 141 with **Needs Doc** set to **Yes** and one Fix version
+that names an existing documentation branch. The Jira description must identify the
+tested version, for example `PCSM v1.2.0`, and include the results to use.
+
+1. Open [PCSM documentation event](https://github.com/percona/pcsm-docs/actions/workflows/pcsm-documentation.yml) and select **Run workflow**.
+2. Choose `main` and leave `event_json` at `{}`.
+3. Set `mode` to `regenerate`, enter the Jira key in `issue_key`, and enter the tested PCSM version
+   in `tested_version` (for example, `1.2.0`).
+4. Select **Run workflow**. Open the run summary for the new draft link or any validation errors.
+
+The tested version identifies the recorded results. The Fix version determines the PR base.
+The worker reads Jira and the release files, runs documentation checks and opens a new draft
+on its own branch. It does not run product tests, modify existing PRs, create release branches,
+or write to Jira. Review comments and checks apply to the new draft only.
+
+Each new dispatch requests a separate draft. **Re-run jobs** on a completed run reuses its
+checkpoint and does not generate another draft. The normal Jira transition workflow still
+checks for existing PRs.
+
 ## Event flow
 
 Jira Automation dispatches a workflow when a ticket enters an eligible status.

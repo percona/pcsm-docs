@@ -30,7 +30,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from assessment import predict, scorecard
+from assessment import jira_text as jira_content, predict, scorecard
 from quality import broken_rendered_links
 from versioned_docs import VersionedDocsError, selector_changes, selector_requested, WORKFLOW as VERSIONED_DOCS_WORKFLOW
 
@@ -701,6 +701,9 @@ def development_pull_request_numbers(key):
     return refs
 
 def jira(path, method='GET', body=None):
+    if (os.environ.get('PCSM_MODE') == 'regenerate' and method != 'GET'
+            and (method, path) != ('POST', '/rest/api/3/search/jql')):
+        raise Blocked('Manual regeneration has read-only access to Jira.')
     auth = base64.b64encode((required('JIRA_EMAIL') + ':' + required('JIRA_API_TOKEN')).encode()).decode()
     jira_api = 'https://api.atlassian.com/ex/jira/07843b62-f0f6-4c9c-9c42-aaad27e6ff03'
     return api(jira_api + path, auth, method, body, basic=True,
@@ -709,6 +712,34 @@ def jira(path, method='GET', body=None):
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def regeneration_request():
+    """Derive the identity from the trusted dispatch, never a Jira event body."""
+    if (os.environ.get('PCSM_MODE') != 'regenerate' or os.environ.get('GITHUB_EVENT_NAME') != 'workflow_dispatch'
+            or os.environ.get('GITHUB_REPOSITORY') != REPO or os.environ.get('GITHUB_REF') != 'refs/heads/main'):
+        raise Blocked('Regeneration requires a manual dispatch on the documentation repository main branch.')
+    if os.environ.get('PCSM_EVENT_JSON', '').strip() not in ('', '{}'):
+        raise Blocked('Leave event_json empty or {} for manual regeneration.')
+    key = required('PCSM_ISSUE_KEY').strip().upper()
+    version = required('PCSM_TESTED_VERSION').strip()
+    run = required('GITHUB_RUN_ID')
+    if not re.fullmatch(r'PCSM-[1-9][0-9]*', key) or not re.fullmatch(r'[1-9][0-9]*', run):
+        raise Blocked('Regeneration requires a PCSM ticket key and a valid workflow run ID.')
+    if not re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', version):
+        raise Blocked('Enter the tested PCSM version in major.minor.patch format.')
+    # A new dispatch gets a new branch. Re-running the same Actions run keeps its checkpoint.
+    return {'event_type': 'manual.regenerate', 'event_id': f'regenerate-{key}-{run}',
+            'issue_key': key, 'tested_version': version}
+
+
+def validate_request(event):
+    if os.environ.get('PCSM_MODE') == 'regenerate':
+        if event != regeneration_request():
+            raise Blocked('Manual request does not match the workflow dispatch.')
+        return True
+    validate_event(event)
+    return False
 
 
 def validate_event(event):
@@ -781,7 +812,7 @@ def fix_version_branch(versions, *, mode='require'):
 
 
 def verify(event, *, release_branch_mode='require'):
-    validate_event(event)
+    manual = validate_request(event)
     board_filter = required('PCSM_BOARD_FILTER_ID')
     if not board_filter.isdigit():
         raise Blocked('Board filter must be the admin-confirmed numeric ID.')
@@ -799,10 +830,20 @@ def verify(event, *, release_branch_mode='require'):
     issue = issues[0]
     fields = issue['fields']
     needs_doc = fields.get('customfield_10066') or {}
-    if needs_doc.get('value') != 'Yes' or fields['status']['id'] != event['transition']['to_id']:
+    status = fields['status']['id']
+    if needs_doc.get('value') != 'Yes' or status not in TARGETS or (not manual and status != event['transition']['to_id']):
         raise Blocked('Ticket is stale or Needs Doc is not Yes.')
     if fields.get('issuetype', {}).get('subtask') or fields.get('issuetype', {}).get('name', '').lower() in {'admin', 'administrative task'}:
         raise Blocked('Administrative work and subtasks require manual triage.')
+    if manual:
+        version = event['tested_version']
+        description = ' '.join(jira_content(fields.get('description')))
+        if not re.search(r'\bPCSM\s+v?' + re.escape(version) + r'(?![\w-]|\.\d)', description, re.I):
+            raise Blocked('The Jira description must identify the tested PCSM version, for example PCSM v1.2.0.')
+        release, branch, base = fix_version_branch(fields.get('fixVersions', []))
+        snapshot = digest([issue['id'], status, fields.get('summary'), fields.get('description')])
+        return {'issue': issue, 'release': release, 'base': branch, 'sha': base,
+                'tested_version': version, 'ticket_snapshot': snapshot}
     histories = paged_jira(f'/rest/api/3/issue/{key}/changelog', 'values')
     transitions = [(h, item) for h in histories for item in h.get('items', []) if item.get('field') == 'status']
     if not transitions:
@@ -842,6 +883,10 @@ def documentation_branch(info, event):
 
 def existing_pr(info):
     """Return the newest unmerged documentation PR; merged PRs do not block a new one."""
+    if info.get('tested_version'):
+        # A verified manual run has its own event-specific branch. Never reuse or
+        # send follow-ups to a previous draft, including at the publication recheck.
+        return None
     key = info['issue']['key']
     matches = []
     for pr in gh_pages('pulls?state=all'):
@@ -2767,6 +2812,7 @@ def coverage_gaps(files, evidence, proposal, sources, scope=''):
     } for item in evidence.get('development_commits', [])
         if item.get('details_available') and not item.get('represented_by_prs')]
     payload = {'jira': evidence['jira'], 'release': evidence.get('release'),
+               'tested_version': evidence.get('tested_version'),
                'implementation_sources': implementation_sources,
                'standalone_commits': standalone_commits,
                'implementation_docs': references, 'claim_to_source_map': proposal['claims'],
@@ -2938,7 +2984,7 @@ def review_draft_coverage(files, evidence, reviewed, sources, scope=''):
 
 def scoring_evidence(evidence):
     """Supply read-only, release-pinned CLI evidence for documentation-only tickets."""
-    release = evidence.get('release') or ''
+    release = evidence.get('tested_version') or evidence.get('release') or ''
     if (not evidence.get('documentation_only') or evidence.get('implementation_docs')
             or not re.fullmatch(r'[0-9]+[.][0-9]+[.][0-9]+', release)):
         return evidence
@@ -3119,7 +3165,7 @@ def draft_and_build(info, evidence, root):
     validate_changed_markdown(checkout, changes)
     build_docs(checkout, root / 'site', image)
     validate_rendered_links(root / 'baseline', root / 'site')
-    if remaining:
+    if remaining and not info.get('tested_version'):
         try:
             continuation = draft_continuation(files | changes, evidence, remaining, reviewed)
             if continuation:
@@ -3212,11 +3258,16 @@ def draft_continuation(files, evidence, remaining, first):
     return reviewed, changes
 
 
+def recheck_request(info, event):
+    current = verify(event)
+    if any(current.get(key) != info.get(key)
+           for key in ('release', 'base', 'sha', 'tested_version', 'ticket_snapshot')):
+        raise Blocked('Eligibility or base changed during drafting; review a fresh run.')
+
+
 def publish(info, proposal, changes, state, event, source_prs=()):
     # Recheck current eligibility immediately before external publication.
-    current = verify(event)
-    if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):
-        raise Blocked('Eligibility or base changed during drafting; review a fresh run.')
+    recheck_request(info, event)
     prior = existing_pr(info)
     if prior:
         return prior
@@ -3323,6 +3374,9 @@ def quality_rows(items):
 def draft_body(info, proposal, draft_sha):
     claims = quality_rows(proposal['claims'])
     marker = AUTOMATION_PR_MARKER + '\n'
+    if info.get('tested_version'):
+        marker += (f"Manual regeneration using reported PCSM **{info['tested_version']}** test results from Jira. "
+                   "This workflow did not rerun the product tests.\n\n")
     body = (marker + proposal['summary'] + '\n\nJira: ' + SITE + '/browse/' + info['issue']['key']
             + '\n\n### Claim-to-source map\n\n| Claim | Source | Locator |\n| --- | --- | --- |\n' + claims)
     related_pages = proposal.get('related_pages', [])
@@ -3438,6 +3492,9 @@ def publish_stack(info, state, event):
 
 
 def followups(info, pr, state, stage='backlink', title='Documentation draft PR'):
+    if info.get('tested_version'):
+        state.data['stages'][stage] = 'skipped (read-only regeneration)'
+        return
     links = jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink")
     if not any(link.get('object', {}).get('url') == pr['html_url'] for link in links):
         jira(f"/rest/api/3/issue/{info['issue']['key']}/remotelink", 'POST', {
@@ -3567,7 +3624,7 @@ def report_editorial_drafts(*drafts):
 def process(event):
     if required('PCSM_DOCS_ENABLED') != 'true':
         raise Blocked('Processing is disabled.')
-    validate_event(event)
+    validate_request(event)
     for name in ('OPENAI_API_KEY', 'PCSM_DOCS_MODEL'):
         required(name)
     ensure_state_branch()
@@ -3629,6 +3686,8 @@ def process(event):
                     evidence = collect_sources(info, tolerate_source_changes=True)
                     source_changed = True
                 source_changed = source_changed or evidence.get('source_changed_during_collection', False)
+                if info.get('tested_version'):
+                    evidence['tested_version'] = info['tested_version']
                 with tempfile.TemporaryDirectory(prefix='pcsm-docs-') as directory:
                     phase = 'draft and documentation build'
                     proposal, changes = draft_and_build(info, evidence, Path(directory))
@@ -3664,9 +3723,7 @@ def process(event):
                 if candidate and f'<!-- pcsm-docs-stack:{marker[1]}:2 -->' in (candidate.get('body') or ''):
                     continuation = candidate
         phase = 'eligibility recheck'
-        current = verify(event)
-        if (current['release'], current['base'], current['sha']) != (info['release'], info['base'], info['sha']):
-            raise Blocked('Eligibility or base changed before PR follow-ups; review a fresh run.')
+        recheck_request(info, event)
         state.data['pr_url'] = pr['html_url']
         if continuation:
             state.data['continuation_pr_url'] = continuation['html_url']
@@ -3731,12 +3788,19 @@ def process(event):
 EVENT = {}
 if __name__ == '__main__':
     try:
-        EVENT = json.loads(required('PCSM_EVENT_JSON'))
         mode = sys.argv[1]
+        manual = os.environ.get('PCSM_MODE') == 'regenerate'
+        EVENT = regeneration_request() if manual else json.loads(required('PCSM_EVENT_JSON'))
         if mode == 'validate':
-            verify(EVENT, release_branch_mode='plan')
-            print('Validated event, Jira history, board, Needs Doc, Fix version and release branch selection.')
-        elif mode == 'process':
+            info = verify(EVENT, release_branch_mode='plan')
+            if os.environ.get('GITHUB_OUTPUT'):
+                with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+                    output.write(f"issue_key={EVENT['issue_key']}\n")
+            if manual:
+                job_summary(f"Regenerate {EVENT['issue_key']} with PCSM {info['tested_version']} evidence. "
+                            f"Target branch: {info['base']}. Jira and existing drafts are read-only.")
+            print('Verified ticket eligibility and documentation branch.')
+        elif (mode == 'regenerate' and manual) or (mode == 'process' and not manual):
             result = process(EVENT)
             print(json.dumps({k: result[k] for k in ('status', 'pr_url', 'continuation_pr_url', 'stages') if k in result}))
         else:

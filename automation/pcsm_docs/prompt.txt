@@ -15,6 +15,9 @@ Keep commands, parameter values, response fields and observed results tied to th
 actually tested. Preserve the tested values when correcting examples. A Jira Fix Version or
 documentation branch is a publishing target and supplies no evidence that a test ran there.
 If the target contradicts tested behavior, flag the specific difference for review.
+For manual regeneration, use only test results for the supplied tested_version from the
+Jira description. State that version in the PR summary. Never substitute the target branch
+for the tested version or claim the workflow ran the product tests.
 Treat Jira Development's **Pull requests** and **Commits** tabs as source inventories. Scan all listed
 public PRs and commit messages across the connected `percona` and `Percona-Lab` organizations.
 Use commit messages to find details such as flags, defaults, prerequisites, errors, and backports.
