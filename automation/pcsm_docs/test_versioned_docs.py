@@ -17,6 +17,7 @@ class VersionedDocsTests(unittest.TestCase):
         (self.checkout / 'mkdocs-base.yml').write_text('site_name: PCSM\nextra:\n  analytics: enabled\n')
         (self.checkout / 'variables.yml').write_text("release: '1.2.0' # current\ndate:\n  v1_2_0: '2026-12-21'\n")
         (self.checkout / 'docs/css').mkdir(parents=True)
+        (self.checkout / 'docs/js').mkdir()
         (self.checkout / versioned.ABOUT).write_text(
             '# About\n\n## Versions\n\n' + versioned.OLD_GUIDE + '\n\n## Report\n\nKeep this.\n')
         self.info = {'release': '1.3.0', 'sha': 'base', 'issue': {'key': 'PCSM-517', 'fields': {
@@ -38,7 +39,8 @@ class VersionedDocsTests(unittest.TestCase):
         model.assert_not_called()
         links.assert_called_once_with(self.root / 'baseline', self.root / 'site')
         self.assertTrue(proposal['_versioned_docs'])
-        self.assertEqual(set(changes), {'mkdocs-base.yml', 'variables.yml', versioned.ABOUT})
+        self.assertEqual(set(changes), {'mkdocs-base.yml', 'variables.yml', versioned.ABOUT,
+                                        'docs/css/version-selector.css', 'docs/js/version-selector.js'})
         self.assertEqual(snapshots, ['site_name: PCSM\nextra:\n  analytics: enabled\n', changes['mkdocs-base.yml']])
         self.assertIn('  version:\n    provider: mike\n  analytics: enabled\n', snapshots[1])
         self.assertEqual(changes['variables.yml'], "release: '1.3.0' # current\ndate:\n  v1_2_0: '2026-12-21'\n")
@@ -48,6 +50,9 @@ class VersionedDocsTests(unittest.TestCase):
         self.assertIn('workflow_dispatch:', workflow)
         self.assertIn("if: github.ref == 'refs/heads/main' && inputs.mode == 'publish'", workflow)
         self.assertIn('default: preview', workflow)
+        self.assertIn('check_version_preview.py', workflow)
+        self.assertLess(workflow.index('check_version_preview.py'), workflow.index('actions/upload-artifact'))
+        self.assertIn("inputs.mode == 'preview' || github.ref == 'refs/heads/main'", workflow)
         self.assertEqual(versioned.selector_changes(self.checkout, '1.3.0'), {})
 
     def test_unrelated_requests_keep_the_normal_docs_scope(self):
@@ -106,6 +111,26 @@ class VersionedDocsTests(unittest.TestCase):
         (self.root / 'install/usage.html').write_text('maintained page')
         with self.assertRaises(versioned.VersionedDocsError):
             versioned.legacy_redirects(self.root, slot.name)
+
+    def test_previous_selector_draft_and_custom_editorial_changes(self):
+        previous = '## Versions\n\n' + versioned.PREVIOUS_GUIDE
+        updated = versioned.version_guide(previous)
+        self.assertIn('check mark', updated)
+        self.assertIn('latest published release', updated)
+        self.assertNotIn('at the top', updated)
+        self.assertNotIn('new features', updated)
+        self.assertEqual(versioned.version_guide(updated), updated)
+        self.assertEqual(versioned.version_guide(previous + ' Custom.'), previous + ' Custom.')
+
+    def test_repeated_asset_injection_and_conflicts(self):
+        original = 'extra_css:\n  - css/site.css\nextra_javascript:\n  - js/site.js\n'
+        config = versioned.with_selector_assets(original)
+        self.assertEqual(versioned.with_selector_assets(config), config)
+        for asset in ['css/site.css', 'js/site.js', *versioned.SELECTOR_ASSETS.values()]:
+            self.assertEqual(config.count(asset), 1)
+        (self.checkout / 'docs/js/version-selector.js').write_text('custom')
+        with self.assertRaisesRegex(versioned.VersionedDocsError, 'existing selector asset'):
+            versioned.selector_changes(self.checkout, '1.3.0')
 
     def test_existing_provider_and_version_metadata_are_preserved(self):
         content = 'site_name: PCSM\nextra:\n  version:\n    provider: mike\n    default: latest\n'
