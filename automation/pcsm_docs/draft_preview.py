@@ -171,7 +171,7 @@ def verify():
         time.sleep(8)
     else:
         raise TimeoutError('The new Render preview did not become available.')
-    count = compare_snapshot(base, tree, slots())
+    count = compare_snapshot(base, tree, slots(), complete=True)
     fallback = check(base, *slots(), 'previous')
     job_summary(result(slots(), 'previous', count, fallback, base=base))
     output(pages=count, fallback=int(fallback))

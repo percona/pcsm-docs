@@ -8,6 +8,8 @@ import unittest
 from unittest.mock import patch
 
 import draft_preview as draft
+import render_staging
+import versioned_docs
 
 SHA = 'a' * 40
 HOST = 'https://pcsm-draft-staging.onrender.com'
@@ -117,6 +119,34 @@ class DraftPreviewTests(unittest.TestCase):
         with patch.dict(os.environ, HEAD_SHA='d' * 40), self.assertRaises(ValueError):
             draft.report()
         self.assertEqual(api.call_count, 3)
+
+    @patch.object(versioned_docs, 'git')
+    def test_draft_never_seeds_mike_from_publish(self, git):
+        git.return_value = ''
+        versioned_docs.initialize_build_branch('.', isolated=True)
+        git.assert_called_once_with('.', 'branch', '--list', versioned_docs.LOCAL_PUBLISH_BRANCH)
+        git.return_value = 'existing'
+        with self.assertRaises(versioned_docs.VersionedDocsError):
+            versioned_docs.initialize_build_branch('.', isolated=True)
+        versioned_docs.initialize_build_branch('.', isolated=False)
+        git.assert_called_with('.', 'branch', '--no-track', versioned_docs.LOCAL_PUBLISH_BRANCH,
+                               'refs/remotes/origin/publish')
+
+    @patch.object(render_staging, 'git')
+    @patch.object(render_staging.subprocess, 'check_output', return_value=b'expected')
+    @patch.object(render_staging, 'build_opener')
+    def test_full_comparison_includes_alias_and_images(self, opener, read, git):
+        slots = ('1.2.0', '1.3.0')
+        files = ['index.html', 'versions.json', 'revision.json', 'latest/index.html',
+                 'latest/usage.html', '1.3.0/logo.png']
+        files += [slot + '/' + name for slot in slots for name in
+                  ('index.html', 'js/version-selector.js', 'css/version-selector.css', 'sitemap.xml')]
+        git.return_value = '\n'.join(files)
+        for bad in ['latest/usage.html', '1.3.0/logo.png', 'index.html']:
+            opener.return_value.open.side_effect = lambda url, timeout: io.BytesIO(
+                b'stale' if url == HOST + '/' + bad else b'expected')
+            with self.assertRaisesRegex(ValueError, bad):
+                render_staging.compare_snapshot(HOST + '/', SHA, slots, complete=True)
 
     def test_workflow_isolation(self):
         workflows = Path(__file__).parents[2] / '.github/workflows'

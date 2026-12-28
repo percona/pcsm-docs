@@ -184,6 +184,14 @@ def normalize_homepage_sitemap(sitemap, slot):
         compressed.write_bytes(gzip.compress(updated.encode('utf-8'), mtime=0))
 
 
+def initialize_build_branch(checkout, *, isolated):
+    if isolated:
+        if git(checkout, 'branch', '--list', LOCAL_PUBLISH_BRANCH).strip():
+            raise VersionedDocsError('Use a fresh checkout for isolated draft previews.')
+    elif git(checkout, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/publish').strip():
+        git(checkout, 'branch', '--no-track', LOCAL_PUBLISH_BRANCH, 'refs/remotes/origin/publish')
+
+
 def build_versions(checkout, previous_sha, release_sha, latest, output, *, preview_release=None):
     """Build both pinned sources into a local Mike branch and export the preview."""
     if not all(re.fullmatch(r'[0-9a-f]{40}', sha) for sha in (previous_sha, release_sha)):
@@ -210,8 +218,7 @@ def build_versions(checkout, previous_sha, release_sha, latest, output, *, previ
                 versions['release'] = tuple(map(int, preview_release.split('.')))
             if versions['previous'][:2] >= versions['release'][:2]:
                 raise VersionedDocsError('The previous ref must contain an older documentation series.')
-            if git(checkout, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/publish').strip():
-                git(checkout, 'branch', '--no-track', LOCAL_PUBLISH_BRANCH, 'refs/remotes/origin/publish')
+            initialize_build_branch(checkout, isolated=preview_release is not None)
             expected = {}
             for name, (source, _) in sources.items():
                 # Apply shared navigation and asset fixes in temporary worktrees only.
@@ -239,6 +246,8 @@ def build_versions(checkout, previous_sha, release_sha, latest, output, *, previ
                 git(published_tree, 'commit', '-m', 'Normalize sitemaps and preserve legacy documentation links')
             published = {entry['version']: entry for entry in json.loads(
                 git(checkout, 'show', f'{LOCAL_PUBLISH_BRANCH}:versions.json'))}
+            if preview_release is not None and set(published) != set(expected):
+                raise VersionedDocsError('Unexpected release in a two-series draft preview.')
             for slot, (title, has_latest) in expected.items():
                 entry = published.get(slot, {})
                 if entry.get('title') != title or ('latest' in entry.get('aliases', [])) != has_latest:
