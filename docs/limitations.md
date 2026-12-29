@@ -19,7 +19,7 @@ This page lists known limitations for using {{pcsm.full_name}} (PCSM).
         
     Each PCSM process checks the FCV on both clusters at startup. PCSM does not recheck FCV while a process is running or when an HA standby is promoted.
 
-    For a planned FCV increase on both clusters, raise the target FCV first. PCSM cannot start if the source FCV is higher than the target FCV or if either cluster is changing its FCV. This startup rule does not change the [limitations on upgrades during a sync](#other). See [FCV compatibility](version-compatibility.md#feature-compatibility-version-fcv).
+    PCSM cannot start if the source FCV is higher than the target FCV or if either cluster is changing its FCV. Changing the FCV of either cluster during a sync is not supported. See [FCV compatibility](version-compatibility.md#feature-compatibility-version-fcv).
 
 - **Downgrade replication is not supported**
 
